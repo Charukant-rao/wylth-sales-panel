@@ -113,4 +113,16 @@ ok(r.status === 200 && opps[0].assignedTo === "u-rm1" && /moved from your list t
 kv.set("mfd:12", JSON.stringify({ "9912": { name: "Only In Mfd", phone: "+919800000111", email: "", city: "Nagpur" } }));
 r = await actA({ action: "csearch", q: "9912" });
 ok(r.status === 200 && r.body.mfd && r.body.mfd.name === "Only In Mfd", "an ARN that is only in the MFD list is offered for mapping", JSON.stringify(r.body).slice(0, 160));
+// Map a city: only free clients are mapped, held ones are never touched
+reset(); opps.push({ id: "o-free", name: "ARN-901", pipelineId: PL, pipelineStageId: "s1", status: "open", contactId: "c-exist", assignedTo: "", locationId: LOC });
+r = await actA({ action: "assignmany", rm: "u-rm1", ids: ["o-exist", "o-free"], onlyFree: true, why: "City mapping (Pune)" });
+ok(r.status === 200 && opps[0].assignedTo === "u-rm2" && opps[1].assignedTo === "u-rm1" && (r.body.held || []).includes("o-exist"), "city mapping moves only the free pool lead and leaves the held one with its RM", r.status + " " + JSON.stringify(r.body).slice(0, 140));
+reset(); opps[0].name = "ARN-902"; opps[0].updatedAt = new Date(Date.now() - 90 * 864e5).toISOString();
+r = await actA({ action: "arnclaim", arn: "902", to: "u-rm1", freeOnly: true });
+ok(r.status === 409 && opps[0].assignedTo === "u-rm2", "city mapping never takes over a lead from its RM, even after 60 quiet days", r.status + " " + (r.body.error || ""));
+kv.set("mfd:05", JSON.stringify({ "1205": { name: "Pune Mfd", phone: "+919800000301", email: "", city: "PUNE" }, "3305": { name: "Mumbai Mfd", phone: "+919800000302", email: "", city: "Mumbai" }, "4405": { name: "Pune No Contact", phone: "", email: "", city: "Pune " } }));
+r = await actA({ action: "citymfd", city: "pune", from: 0, to: 9 });
+ok(r.status === 200 && r.body.rows.length === 2 && r.body.rows.every(x => /pune/i.test(x.city)) && r.body.rows.find(x => x.arn === "4405").ok === false, "city list finds the city's MFDs and marks the ones without phone or email", JSON.stringify(r.body).slice(0, 160));
+r = await act({ action: "citymfd", city: "pune" });
+ok(r.status === 403, "only an admin can list a city for mapping", r.status + "");
 console.log(pass + " passed, " + fail + " failed"); process.exit(fail ? 1 : 0);
