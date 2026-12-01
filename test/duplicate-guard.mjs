@@ -36,6 +36,8 @@ globalThis.fetch = async (input, init = {}) => {
   }
   if (p === "/opportunities/" && m === "POST") { const o = { id: "o-" + opps.length, ...body }; opps.push(o); return json({ opportunity: o }); }
   if (/\/contacts\/[^/]+\/notes$/.test(p) || /\/contacts\/[^/]+\/tasks$/.test(p)) return json(m === "GET" ? { tasks: [] } : { ok: 1 });
+  if (p === "/contacts/search" && m === "POST") { const q = String(body.query || "").toLowerCase(); return json({ contacts: contacts.filter(c => String(c.name || "").toLowerCase().includes(q) || String(c.phone || "").includes(q)) }); }
+  if (/^\/opportunities\/[^/]+$/.test(p) && m === "PUT") { const o = opps.find(x => x.id === p.split("/")[2]); if (o && body) { const { customFields, ...rest } = body; Object.assign(o, rest); } return json({ opportunity: o || {} }); }
   if (/^\/opportunities\/[^/]+$/.test(p)) return json({ opportunity: opps.find(o => o.id === p.split("/")[2]) || {} });
   return json({});
 };
@@ -74,4 +76,53 @@ ok(r.status === 200 && opps.length === 2 && opps[1].assignedTo === "u-rm1", "fre
 reset(); opps[0].name = "ARN-444"; opps[0].updatedAt = new Date().toISOString();
 r = await act({ action: "arnlookup", arn: "444" });
 ok(r.status === 200 && r.body.found && !r.body.phone, "lookup of another RM's lead does not reveal its phone", JSON.stringify(r.body).slice(0, 120));
+// Map by ARN from the lead pool: typed details, mapping to another RM
+reset(); r = await act({ action: "arnclaim", arn: "555", name: "Typed Partner" });
+ok(r.status === 404, "an unknown ARN without a phone or email is refused", r.status + " " + (r.body.error || ""));
+reset(); r = await act({ action: "arnclaim", arn: "555", name: "Typed Partner", phone: "+919800000088", city: "Indore" });
+ok(r.status === 200 && opps.length === 2 && opps[1].assignedTo === "u-rm1" && contacts.some(c => c.name === "Typed Partner"), "an unknown ARN is added with the typed details", r.status + " " + (r.body.error || ""));
+reset(); r = await act({ action: "arnclaim", arn: "556", name: "For Someone Else", phone: "+919800000089", to: "u-rm2" });
+ok(r.status === 200 && opps[1].assignedTo === "u-rm1", "an RM cannot map a lead to someone else (it stays with them)", r.status + " " + (opps[1] && opps[1].assignedTo));
+kv.set("cfg", JSON.stringify({ users: { "admin@example.com": { role: "admin" } } }));
+const tokA = await panelSession(env, { app: "sales", sub: "u-admin", email: "admin@example.com", name: "Admin" });
+async function actA(body) { const r2 = await worker.fetch(new Request("https://p/api/action", { method: "POST", headers: { "content-type": "application/json", "X-Panel-Session": tokA }, body: JSON.stringify(body) }), env, { waitUntil() {} }); return { status: r2.status, body: await r2.json().catch(() => ({})) }; }
+reset(); kv.set("mfd:77", JSON.stringify({ "777": { name: "Mfd For Rm Two", phone: "+919800000090", email: "x@example.com", city: "Pune" } }));
+r = await actA({ action: "arnlookup", arn: "777" });
+ok(r.status === 200 && r.body.pool && r.body.email === "x@example.com" && r.body.city === "Pune", "lookup returns name, phone, email and city to fill the form", JSON.stringify(r.body).slice(0, 160));
+r = await actA({ action: "arnclaim", arn: "777", to: "u-rm2" });
+ok(r.status === 200 && opps[1].assignedTo === "u-rm2" && /mapped to you by Admin/.test(kv.get("notif:u-rm2") || ""), "admin maps an MFD ARN to an RM, who is notified", r.status + " " + (r.body.error || "") + " " + (opps[1] && opps[1].assignedTo));
+// Central "Find client" search and mapping
+reset(); contacts.push({ id: "c-pool", name: "Pool Partner", phone: "+919800000099", email: "pool@example.com" });
+opps.push({ id: "o-pool", name: "ARN-888", pipelineId: PL, pipelineStageId: "s1", status: "open", contactId: "c-pool", assignedTo: "", locationId: LOC });
+r = await act({ action: "csearch", q: "Partner" });
+let ex = (r.body.rows || []).find(x => x.id === "o-exist"), pl = (r.body.rows || []).find(x => x.id === "o-pool");
+ok(r.status === 200 && ex && pl, "name search finds clients through the contact search", r.status + " " + JSON.stringify(r.body).slice(0, 160));
+ok(ex && ex.owner === "RM Two" && ex.hid && !ex.phone && !ex.canMap, "an RM sees who holds another RM's client, without the phone, and cannot move it", JSON.stringify(ex));
+ok(pl && !pl.owner && pl.phone && pl.canMap, "a pool client shows as free to take", JSON.stringify(pl));
+r = await act({ action: "csearch", q: "98000 00099" });
+ok(r.status === 200 && (r.body.rows || []).some(x => x.id === "o-pool"), "mobile search finds the client", JSON.stringify(r.body).slice(0, 120));
+r = await act({ action: "cmap", lid: "o-exist" });
+ok(r.status === 403 && opps[0].assignedTo === "u-rm2", "an RM cannot take another RM's client", r.status + " " + (r.body.error || ""));
+r = await act({ action: "cmap", lid: "o-pool", to: "u-rm2" });
+ok(r.status === 200 && opps[1].assignedTo === "u-rm1", "an RM takes a pool client for themselves", r.status + " " + (r.body.error || "") + " " + opps[1].assignedTo);
+r = await actA({ action: "csearch", q: "Partner" });
+ex = (r.body.rows || []).find(x => x.id === "o-exist");
+ok(ex && ex.phone && ex.canMap, "the admin sees the phone and can move any client", JSON.stringify(ex));
+r = await actA({ action: "cmap", lid: "o-exist", to: "u-rm1" });
+ok(r.status === 200 && opps[0].assignedTo === "u-rm1" && /moved from your list to RM One/.test(kv.get("notif:u-rm2") || "") && /mapped to you by Admin/.test(kv.get("notif:u-rm1") || ""), "admin moves a client to another RM and both are told", r.status + " " + (r.body.error || ""));
+kv.set("mfd:12", JSON.stringify({ "9912": { name: "Only In Mfd", phone: "+919800000111", email: "", city: "Nagpur" } }));
+r = await actA({ action: "csearch", q: "9912" });
+ok(r.status === 200 && r.body.mfd && r.body.mfd.name === "Only In Mfd", "an ARN that is only in the MFD list is offered for mapping", JSON.stringify(r.body).slice(0, 160));
+// Map a city: only free clients are mapped, held ones are never touched
+reset(); opps.push({ id: "o-free", name: "ARN-901", pipelineId: PL, pipelineStageId: "s1", status: "open", contactId: "c-exist", assignedTo: "", locationId: LOC });
+r = await actA({ action: "assignmany", rm: "u-rm1", ids: ["o-exist", "o-free"], onlyFree: true, why: "City mapping (Pune)" });
+ok(r.status === 200 && opps[0].assignedTo === "u-rm2" && opps[1].assignedTo === "u-rm1" && (r.body.held || []).includes("o-exist"), "city mapping moves only the free pool lead and leaves the held one with its RM", r.status + " " + JSON.stringify(r.body).slice(0, 140));
+reset(); opps[0].name = "ARN-902"; opps[0].updatedAt = new Date(Date.now() - 90 * 864e5).toISOString();
+r = await actA({ action: "arnclaim", arn: "902", to: "u-rm1", freeOnly: true });
+ok(r.status === 409 && opps[0].assignedTo === "u-rm2", "city mapping never takes over a lead from its RM, even after 60 quiet days", r.status + " " + (r.body.error || ""));
+kv.set("mfd:05", JSON.stringify({ "1205": { name: "Pune Mfd", phone: "+919800000301", email: "", city: "PUNE" }, "3305": { name: "Mumbai Mfd", phone: "+919800000302", email: "", city: "Mumbai" }, "4405": { name: "Pune No Contact", phone: "", email: "", city: "Pune " } }));
+r = await actA({ action: "citymfd", city: "pune", from: 0, to: 9 });
+ok(r.status === 200 && r.body.rows.length === 2 && r.body.rows.every(x => /pune/i.test(x.city)) && r.body.rows.find(x => x.arn === "4405").ok === false, "city list finds the city's MFDs and marks the ones without phone or email", JSON.stringify(r.body).slice(0, 160));
+r = await act({ action: "citymfd", city: "pune" });
+ok(r.status === 403, "only an admin can list a city for mapping", r.status + "");
 console.log(pass + " passed, " + fail + " failed"); process.exit(fail ? 1 : 0);
