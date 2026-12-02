@@ -168,6 +168,30 @@ ok(r.status === 400, "a payment cannot be dated in the future", r.status + "");
 r = await actA({ action: "payhist", id: "o-exist", hist: [{ d: d1, a: 10000 }, { d: d2, a: 20000 }] });
 pz = JSON.parse(kv.get("pays"))["o-exist"];
 ok(r.status === 200 && pz.paid === 30000 && pz.sched.length === 0 && /fully paid/.test(r.body.remark || ""), "when payments cover the total, the balance schedule clears", JSON.stringify(pz));
+// Fast city mapping (citybatch): checks against the panel snapshot, creates only new clients
+reset();
+const snapRow = (id, cid, name, status, owner, phone, email) => [id, cid, name, status, PL, "s1", owner, 0, "", "", name, phone, email, "", "", "", {}];
+kv.set("snap:v1:0", JSON.stringify({ "o-exist": snapRow("o-exist", "c-exist", "ARN-5001", "open", "u-rm2", "+919800000001", "partner@example.com") }));
+kv.set("mfd:01", JSON.stringify({ "7701": { name: "New Mysore Mfd", phone: "+919811111101", email: "", city: "Mysore" }, "5001": { name: "Already Lead", phone: "+919811111102", email: "", city: "Mysore" }, "8801": { name: "Same Phone", phone: "+919800000001", email: "", city: "Mysore" }, "9901": { name: "No Contact", phone: "", email: "", city: "Mysore" } }));
+let nOpps = opps.length;
+r = await actA({ action: "citybatch", arns: ["7701", "5001", "8801", "9901"], to: "u-rm1", city: "Mysore" });
+ok(r.status === 200 && r.body.done.join() === "7701" && r.body.held.sort().join() === "5001,8801" && r.body.nocontact.join() === "9901", "city batch creates only the new MFD; ARN or phone already in the CRM is left alone", r.status + " " + JSON.stringify(r.body).slice(0, 200));
+ok(opps.length === nOpps + 1 && opps[opps.length - 1].assignedTo === "u-rm1" && opps[opps.length - 1].name === "ARN-7701" && opps[0].assignedTo === "u-rm2", "the new lead goes to the chosen RM; the existing one stays with its RM", JSON.stringify(opps.map(o => [o.name, o.assignedTo])));
+r = await act({ action: "citybatch", arns: ["7701"], to: "u-rm1" });
+ok(r.status === 403, "only an admin can run city mapping", r.status + "");
+// Pool matching: a pool lead whose client already has a lead with one RM goes to that RM
+reset();
+opps.push({ id: "o-pool1", name: "Pool Copy", pipelineId: PL, pipelineStageId: "s1", status: "open", contactId: "c-exist", assignedTo: "", locationId: LOC });
+opps.push({ id: "o-pool2", name: "Two Owners", pipelineId: PL, pipelineStageId: "s1", status: "open", contactId: "c-two", assignedTo: "", locationId: LOC });
+kv.set("snap:v1:0", JSON.stringify({
+  "o-exist": snapRow("o-exist", "c-exist", "ARN-5001", "open", "u-rm2", "+919800000001", ""),
+  "o-pool1": snapRow("o-pool1", "c-exist", "Pool Copy", "open", "", "", ""),
+  "o-pool2": snapRow("o-pool2", "c-two", "Two Owners", "open", "", "+919822222222", ""),
+  "o-a": snapRow("o-a", "c-a", "A", "open", "u-rm1", "+919822222222", ""),
+  "o-b": snapRow("o-b", "c-b", "B", "won", "u-rm2", "+919822222222", "") }));
+r = await actA({ action: "poolmatch" });
+ok(r.status === 200 && opps.find(o => o.id === "o-pool1").assignedTo === "u-rm2" && r.body.status.mapped === 1, "a pool lead of a client that already has an RM is mapped to that RM", r.status + " " + JSON.stringify(r.body));
+ok(opps.find(o => o.id === "o-pool2").assignedTo === "" && r.body.status.ambiguous === 1, "when two RMs have the same client, the pool lead is left for a person to decide", JSON.stringify(r.body));
 // Map a city: only free clients are mapped, held ones are never touched
 reset(); opps.push({ id: "o-free", name: "ARN-901", pipelineId: PL, pipelineStageId: "s1", status: "open", contactId: "c-exist", assignedTo: "", locationId: LOC });
 r = await actA({ action: "assignmany", rm: "u-rm1", ids: ["o-exist", "o-free"], onlyFree: true, why: "City mapping (Pune)" });
