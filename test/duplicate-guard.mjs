@@ -33,7 +33,7 @@ globalThis.fetch = async (input, init = {}) => {
   if (p === "/opportunities/search") {
     const cid = u.searchParams.get("contactId") || u.searchParams.get("contact_id"), q = u.searchParams.get("q");
     const ct = o => contacts.find(c => c.id === o.contactId) || {}, ql = String(q || "").toLowerCase();
-    return json({ opportunities: opps.filter(o => (cid && o.contactId === cid) || (q && (o.name.toLowerCase().includes(ql) || String(ct(o).email || "").toLowerCase() === ql || (ql.length >= 10 && String(ct(o).phone || "").includes(ql))))).map(o => ({ ...o, contact: { ...ct(o) } })), meta: {} });
+    return json({ opportunities: opps.filter(o => !u.searchParams.get("assignedTo") || o.assignedTo === u.searchParams.get("assignedTo")).filter(o => (!cid && !q) || (cid && o.contactId === cid) || (q && (o.name.toLowerCase().includes(ql) || String(ct(o).email || "").toLowerCase() === ql || (ql.length >= 10 && String(ct(o).phone || "").includes(ql))))).map(o => ({ ...o, contact: { ...ct(o) } })), meta: {} });
   }
   if (p === "/opportunities/" && m === "POST") { const o = { id: "o-" + opps.length, ...body }; opps.push(o); return json({ opportunity: o }); }
   if (/\/contacts\/[^/]+\/notes$/.test(p) || /\/contacts\/[^/]+\/tasks$/.test(p)) return json(m === "GET" ? { tasks: [] } : { ok: 1 });
@@ -123,6 +123,33 @@ r = await actA({ action: "arnclaim", arn: "112500", to: "u-rm1" });
 ok(r.status === 409 && /same phone or email as an existing lead/.test(r.body.error || "") && /Move/.test(r.body.error || ""), "mapping that ARN explains it is the same client and how to move it", r.status + " " + (r.body.error || ""));
 r = await actA({ action: "cmap", lid: "o-exist", to: "u-rm1" });
 ok(r.status === 200 && opps[0].assignedTo === "u-rm1", "admin can move that client to another RM from Find client", r.status + " " + (r.body.error || ""));
+// Merge an MFD-list ARN into an existing client (incl. sold)
+reset(); opps[0].status = "won"; kv.set("mfd:00", JSON.stringify({ "112500": { name: "Second Arn Holder", phone: "+919800000777", email: "", city: "Hubballi" } }));
+r = await act({ action: "arnmerge", arn: "112500", lid: "o-exist" });
+ok(r.status === 403, "an RM cannot merge an ARN into another RM's client", r.status + " " + (r.body.error || ""));
+r = await actA({ action: "arnmerge", arn: "112500", lid: "o-exist" });
+ok(r.status === 200 && JSON.parse(kv.get("arnalias"))["112500"].lid === "o-exist", "admin merges ARN 112500 into the existing sold client", r.status + " " + (r.body.error || ""));
+r = await actA({ action: "csearch", q: "112500" });
+sm = (r.body.rows || []).find(x => x.id === "o-exist");
+ok(!r.body.mfd && sm && /merged into this client/.test(sm.via), "after merging, Find client shows the client, not a separate MFD", JSON.stringify(r.body).slice(0, 200));
+r = await actA({ action: "arnclaim", arn: "112500", to: "u-rm1" });
+ok(r.status === 409 && /merged into an existing client/.test(r.body.error || "") && opps.length === 1, "a merged ARN cannot be claimed again as a new lead", r.status + " " + (r.body.error || ""));
+kv.set("mfd:00", JSON.stringify({ "112500": { name: "Second Arn Holder", phone: "+919800000777", email: "", city: "Hubballi" }, "222200": { name: "Free Hubli", phone: "+919800000778", email: "", city: "Hubballi" } }));
+r = await actA({ action: "citymfd", city: "hubballi", from: 0, to: 0 });
+ok(r.status === 200 && r.body.merged === 1 && r.body.rows.length === 1 && r.body.rows[0].arn === "222200", "city mapping skips merged ARNs", JSON.stringify(r.body).slice(0, 160));
+// Incoming leads: source, received time, mapped RM
+reset(); const now = new Date().toISOString(), old = new Date(Date.now() - 40 * 864e5).toISOString();
+opps[0].createdAt = now; opps[0].source = "Client Application"; opps[0].attributions = [{ medium: "csv_import", isFirst: true }, { medium: "form", utmSessionSource: "Organic Search", pageUrl: "https://www.wylth.com/contact", isLast: true }];
+opps.push({ id: "o-fb", name: "Fb Lead", pipelineId: PL, pipelineStageId: "s1", status: "open", contactId: "c-exist", assignedTo: "", createdAt: now, source: null, attributions: [{ medium: "facebook", utmSessionSource: "Paid Social", isLast: true }] });
+opps.push({ id: "o-xl", name: "ARN-55", pipelineId: PL, pipelineStageId: "s1", status: "open", contactId: "c-exist", assignedTo: "u-rm1", createdAt: now, source: null, attributions: [{ medium: "csv_import", isFirst: true }] });
+opps.push({ id: "o-old", name: "Old Lead", pipelineId: PL, pipelineStageId: "s1", status: "open", contactId: "c-exist", assignedTo: "u-rm1", createdAt: old, source: "Facebook", attributions: [] });
+r = await actA({ action: "inleads", days: 30 });
+let byId = Object.fromEntries((r.body.rows || []).map(x => [x.id, x]));
+ok(r.status === 200 && byId["o-exist"] && byId["o-exist"].src === "Client application" && byId["o-exist"].owner === "RM Two" && /Organic Search/.test(byId["o-exist"].det) && byId["o-exist"].inb, "incoming leads: website form lead shows its source, detail and RM", JSON.stringify(byId["o-exist"]));
+ok(byId["o-fb"] && byId["o-fb"].src === "Facebook / Instagram" && !byId["o-fb"].owner, "incoming leads: Facebook lead not yet mapped shows as pool", JSON.stringify(byId["o-fb"]));
+ok(byId["o-xl"] && !byId["o-xl"].inb && !byId["o-old"], "incoming leads: Excel imports are flagged and leads older than the period are left out", JSON.stringify(r.body.rows.map(x => x.id)));
+r = await act({ action: "inleads", days: 30 });
+ok(r.status === 200 && r.body.rows.every(x => x.ownerId === "u-rm1"), "incoming leads: an RM sees only the leads mapped to them", JSON.stringify(r.body.rows.map(x => x.id)));
 // Map a city: only free clients are mapped, held ones are never touched
 reset(); opps.push({ id: "o-free", name: "ARN-901", pipelineId: PL, pipelineStageId: "s1", status: "open", contactId: "c-exist", assignedTo: "", locationId: LOC });
 r = await actA({ action: "assignmany", rm: "u-rm1", ids: ["o-exist", "o-free"], onlyFree: true, why: "City mapping (Pune)" });
