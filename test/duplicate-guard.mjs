@@ -32,7 +32,8 @@ globalThis.fetch = async (input, init = {}) => {
   }
   if (p === "/opportunities/search") {
     const cid = u.searchParams.get("contactId") || u.searchParams.get("contact_id"), q = u.searchParams.get("q");
-    return json({ opportunities: opps.filter(o => (cid && o.contactId === cid) || (q && o.name.toLowerCase().includes(q.toLowerCase()))), meta: {} });
+    const ct = o => contacts.find(c => c.id === o.contactId) || {}, ql = String(q || "").toLowerCase();
+    return json({ opportunities: opps.filter(o => (cid && o.contactId === cid) || (q && (o.name.toLowerCase().includes(ql) || String(ct(o).email || "").toLowerCase() === ql || (ql.length >= 10 && String(ct(o).phone || "").includes(ql))))).map(o => ({ ...o, contact: { ...ct(o) } })), meta: {} });
   }
   if (p === "/opportunities/" && m === "POST") { const o = { id: "o-" + opps.length, ...body }; opps.push(o); return json({ opportunity: o }); }
   if (/\/contacts\/[^/]+\/notes$/.test(p) || /\/contacts\/[^/]+\/tasks$/.test(p)) return json(m === "GET" ? { tasks: [] } : { ok: 1 });
@@ -113,6 +114,15 @@ ok(r.status === 200 && opps[0].assignedTo === "u-rm1" && /moved from your list t
 kv.set("mfd:12", JSON.stringify({ "9912": { name: "Only In Mfd", phone: "+919800000111", email: "", city: "Nagpur" } }));
 r = await actA({ action: "csearch", q: "9912" });
 ok(r.status === 200 && r.body.mfd && r.body.mfd.name === "Only In Mfd", "an ARN that is only in the MFD list is offered for mapping", JSON.stringify(r.body).slice(0, 160));
+// An MFD-list ARN whose phone/email already belongs to a lead under another ARN (1 Dec: ARN 112500 vs ARN-99671)
+reset(); kv.set("mfd:00", JSON.stringify({ "112500": { name: "Second Arn Holder", phone: "+919800000001", email: "partner@example.com", city: "Hubballi" } }));
+r = await actA({ action: "csearch", q: "112500" });
+let sm = (r.body.rows || []).find(x => x.id === "o-exist");
+ok(r.status === 200 && !r.body.mfd && sm && sm.owner === "RM Two" && /Same phone or email as ARN 112500/.test(sm.via) && sm.canMap, "Find client shows the existing lead and its RM instead of 'not in the CRM'", JSON.stringify(r.body).slice(0, 200));
+r = await actA({ action: "arnclaim", arn: "112500", to: "u-rm1" });
+ok(r.status === 409 && /same phone or email as an existing lead/.test(r.body.error || "") && /Move/.test(r.body.error || ""), "mapping that ARN explains it is the same client and how to move it", r.status + " " + (r.body.error || ""));
+r = await actA({ action: "cmap", lid: "o-exist", to: "u-rm1" });
+ok(r.status === 200 && opps[0].assignedTo === "u-rm1", "admin can move that client to another RM from Find client", r.status + " " + (r.body.error || ""));
 // Map a city: only free clients are mapped, held ones are never touched
 reset(); opps.push({ id: "o-free", name: "ARN-901", pipelineId: PL, pipelineStageId: "s1", status: "open", contactId: "c-exist", assignedTo: "", locationId: LOC });
 r = await actA({ action: "assignmany", rm: "u-rm1", ids: ["o-exist", "o-free"], onlyFree: true, why: "City mapping (Pune)" });
