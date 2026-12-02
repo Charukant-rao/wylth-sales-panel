@@ -150,6 +150,24 @@ ok(byId["o-fb"] && byId["o-fb"].src === "Facebook / Instagram" && !byId["o-fb"].
 ok(byId["o-xl"] && !byId["o-xl"].inb && !byId["o-old"], "incoming leads: Excel imports are flagged and leads older than the period are left out", JSON.stringify(r.body.rows.map(x => x.id)));
 r = await act({ action: "inleads", days: 30 });
 ok(r.status === 200 && r.body.rows.every(x => x.ownerId === "u-rm1"), "incoming leads: an RM sees only the leads mapped to them", JSON.stringify(r.body.rows.map(x => x.id)));
+// Sold list: sale date, dated part payments, balance schedule follows
+reset(); opps[0].status = "won";
+const d1 = new Date(Date.now() - 20 * 864e5).toISOString().slice(0, 10), d2 = new Date(Date.now() - 5 * 864e5).toISOString().slice(0, 10), fut = new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10);
+r = await actA({ action: "solddate", id: "o-exist", date: fut });
+ok(r.status === 400, "a sale date in the future is refused", r.status + " " + (r.body.error || ""));
+r = await actA({ action: "solddate", id: "o-exist", date: d1 });
+ok(r.status === 200 && r.body.date === d1 && /Sale date set/.test(r.body.remark || ""), "the sale date can be set to the real transaction date", r.status + " " + (r.body.error || ""));
+kv.set("pays", JSON.stringify({ "o-exist": { total: 30000, paid: 10000, tds: 0, sched: [{ d: fut, a: 20000 }], hist: [{ d: d2, a: 10000, by: "u-admin", note: "" }] } }));
+r = await actA({ action: "payhist", id: "o-exist", hist: [{ d: d1, a: 10000, note: "UPI" }, { d: d2, a: 5000, note: "Cheque" }] });
+let pz = JSON.parse(kv.get("pays"))["o-exist"];
+ok(r.status === 200 && pz.paid === 15000 && pz.hist.length === 2 && pz.hist[0].d === d1 && pz.sched.length === 1 && pz.sched[0].a === 15000, "two dated part payments are saved and the balance due drops to the rest", JSON.stringify(pz));
+r = await actA({ action: "payhist", id: "o-exist", hist: [{ d: d1, a: 40000 }] });
+ok(r.status === 400, "payments cannot add up to more than the total", r.status + " " + (r.body.error || ""));
+r = await actA({ action: "payhist", id: "o-exist", hist: [{ d: fut, a: 1000 }] });
+ok(r.status === 400, "a payment cannot be dated in the future", r.status + "");
+r = await actA({ action: "payhist", id: "o-exist", hist: [{ d: d1, a: 10000 }, { d: d2, a: 20000 }] });
+pz = JSON.parse(kv.get("pays"))["o-exist"];
+ok(r.status === 200 && pz.paid === 30000 && pz.sched.length === 0 && /fully paid/.test(r.body.remark || ""), "when payments cover the total, the balance schedule clears", JSON.stringify(pz));
 // Map a city: only free clients are mapped, held ones are never touched
 reset(); opps.push({ id: "o-free", name: "ARN-901", pipelineId: PL, pipelineStageId: "s1", status: "open", contactId: "c-exist", assignedTo: "", locationId: LOC });
 r = await actA({ action: "assignmany", rm: "u-rm1", ids: ["o-exist", "o-free"], onlyFree: true, why: "City mapping (Pune)" });
