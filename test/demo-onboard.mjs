@@ -5,7 +5,7 @@ const { panelSession } = await import(repo + "/src/ms-auth.js");
 const LOC = "loc1", PL = "pl-sales";
 const opps = [{ id: "opp1abcdefgh", name: "Sample Advisors · ARN-123456", pipelineId: PL, pipelineStageId: "s1", status: "open", contactId: "c1", assignedTo: "u-rm1", locationId: LOC, contact: { id: "c1", name: "Sample Partner", email: "partner@client.test", phone: "+919800000001" } },
   { id: "opp2abcdefgh", name: "No Email Lead", pipelineId: PL, pipelineStageId: "s1", status: "open", contactId: "c2", assignedTo: "u-rm1", locationId: LOC, contact: { id: "c2", name: "No Email" } }];
-const sent = [], deleted = [], puts = [], upserts = [];
+const sent = [], deleted = [], puts = [], upserts = []; let rejectAll = false;
 const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json" } });
 globalThis.fetch = async (input, init = {}) => {
   const u = new URL(typeof input === "string" || input instanceof URL ? String(input) : input.url), m = (init.method || "GET").toUpperCase(), p = u.pathname;
@@ -17,7 +17,7 @@ globalThis.fetch = async (input, init = {}) => {
   if (/\/conversations\/messages\/email\/[^/]+\/schedule$/.test(p) && m === "DELETE") { deleted.push(p.split("/")[4]); return json({ ok: 1 }); }
   if (p === "/contacts/upsert") { upserts.push(body); return json({ contact: { id: "c-int" } }); }
   if (/\/contacts\/[^/]+\/(notes|tasks)$/.test(p)) return json(m === "GET" ? { tasks: [] } : { ok: 1 });
-  if (/^\/opportunities\/[^/]+$/.test(p) && m === "PUT") { puts.push({ id: p.split("/")[2], body }); return json({ opportunity: {} }); }
+  if (/^\/opportunities\/[^/]+$/.test(p) && m === "PUT") { const dv = ((body && body.customFields) || []).find(c => c.id === "PzSkWqStqsJVoZj7KXY2"); const v = dv ? String(dv.field_value ?? dv.value ?? "") : ""; if (dv && v && (rejectAll || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(v))) return json({ message: "Please enter a valid date and time" }, 422); puts.push({ id: p.split("/")[2], body }); return json({ opportunity: {} }); }
   if (/^\/opportunities\/[^/]+$/.test(p)) { const o = opps.find(x => x.id === p.split("/")[2]); return o ? json({ opportunity: o }) : json({ message: "nf" }, 404); }
   return json({});
 };
@@ -47,6 +47,11 @@ r = await act(tokR, { action: "demobook", id: "opp1abcdefgh", date: day, time: "
 ok(r.status === 200 && deleted.length === 2 && sent.length === n0 + 3, "rebooking cancels the old reminders and schedules new ones", deleted.join(","));
 r = await act(tokR, { action: "demobook", id: "opp1abcdefgh", date: "2020-01-01", time: "10:00" });
 ok(r.status === 400, "a demo time in the past is refused", r.status + "");
+ok(puts.some(x => JSON.stringify(x.body).includes(day + " 16:00")) && kv.get("fmt:demoAt"), "GHL's date-time format is found (\"Please enter a valid date and time\" fixed) and remembered", kv.get("fmt:demoAt") + "");
+rejectAll = true; const nRe = sent.length;
+r = await act(tokR, { action: "demobook", id: "opp1abcdefgh", date: day, time: "17:00" });
+ok(r.status === 502 && sent.length === nRe && /Nothing was sent/.test(r.body.error || ""), "if GHL refuses the time, nothing is emailed to the client", r.status + " " + (r.body.error || ""));
+rejectAll = false;
 r = await act(tokR, { action: "demobook", id: "opp2abcdefgh", date: day, time: "11:00" });
 ok(r.status === 200 && !r.body.sent && r.body.warn, "a lead without an email is still booked, with a warning", JSON.stringify(r.body).slice(0, 160));
 
