@@ -27,6 +27,8 @@ const t0 = Date.now();
 const r = await worker.fetch(new Request("https://p/api/action", { method: "POST", headers: { "content-type": "application/json", "X-Panel-Session": tok }, body: JSON.stringify({ action: "citybatch", arns: Object.keys(mfd).slice(0, 10), to: "u-rm1", city: "Indore" }) }), env, { waitUntil() {} });
 const j = await r.json().catch(() => ({}));
 ok(r.status === 200 && (j.done || []).length === 10 && (j.failed || []).length === 0, "all 10 clients are mapped even though GHL said 'too many requests' 4 times", r.status + " done " + (j.done || []).length + " failed " + (j.failed || []).length + " " + (j.error || ""));
+const snapRows = [...kv.entries()].filter(([k]) => /^snap:v1:\d+$/.test(k)).flatMap(([, v]) => Object.values(JSON.parse(v)));
+ok(snapRows.length === 10 && snapRows.every(r => r[6] === "u-rm1"), "mapped clients go straight into the shared lead snapshot, so the RM sees them without waiting for the sync", snapRows.length + " rows");
 ok(maxInFlight <= 8, "the panel never sends more than 8 GHL requests at once", "max " + maxInFlight);
 ok(Date.now() - t0 < 15000, "retries finish quickly", (Date.now() - t0) + " ms");
 console.log(pass + " passed, " + fail + " failed"); process.exit(fail ? 1 : 0);
