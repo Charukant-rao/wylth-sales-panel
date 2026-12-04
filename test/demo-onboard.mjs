@@ -1,0 +1,89 @@
+// Demo booking emails + reminders, the client onboarding form (link, submit, Excel to customer success) and employee profiles.
+const repo = new URL("..", import.meta.url).pathname;
+const worker = (await import(repo + "/src/worker.js")).default;
+const { panelSession } = await import(repo + "/src/ms-auth.js");
+const LOC = "loc1", PL = "pl-sales";
+const opps = [{ id: "opp1abcdefgh", name: "Sample Advisors · ARN-123456", pipelineId: PL, pipelineStageId: "s1", status: "open", contactId: "c1", assignedTo: "u-rm1", locationId: LOC, contact: { id: "c1", name: "Sample Partner", email: "partner@client.test", phone: "+919800000001" } },
+  { id: "opp2abcdefgh", name: "No Email Lead", pipelineId: PL, pipelineStageId: "s1", status: "open", contactId: "c2", assignedTo: "u-rm1", locationId: LOC, contact: { id: "c2", name: "No Email" } }];
+const sent = [], deleted = [], puts = [], upserts = [];
+const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json" } });
+globalThis.fetch = async (input, init = {}) => {
+  const u = new URL(typeof input === "string" || input instanceof URL ? String(input) : input.url), m = (init.method || "GET").toUpperCase(), p = u.pathname;
+  const body = init.body ? JSON.parse(init.body) : null;
+  if (p === "/users/") return json({ users: [{ id: "u-admin", name: "Admin", email: "admin@example.com", roles: { role: "admin" } }, { id: "u-rm1", name: "RM One", email: "rm1@wylth.com", roles: { role: "user" } }] });
+  if (p === "/opportunities/pipelines") return json({ pipelines: [{ id: PL, name: "Wylth Sales Pipeline – TEST (Chitra & Arpit)", stages: [{ id: "s1", name: "Fresh prospect", position: 0 }] }] });
+  if (p === "/opportunities/search") return json({ opportunities: opps, meta: {} });
+  if (p === "/conversations/messages" && m === "POST") { sent.push(body); return json({ messageId: "m" + sent.length, emailMessageId: "em" + sent.length }); }
+  if (/\/conversations\/messages\/email\/[^/]+\/schedule$/.test(p) && m === "DELETE") { deleted.push(p.split("/")[4]); return json({ ok: 1 }); }
+  if (p === "/contacts/upsert") { upserts.push(body); return json({ contact: { id: "c-int" } }); }
+  if (/\/contacts\/[^/]+\/(notes|tasks)$/.test(p)) return json(m === "GET" ? { tasks: [] } : { ok: 1 });
+  if (/^\/opportunities\/[^/]+$/.test(p) && m === "PUT") { puts.push({ id: p.split("/")[2], body }); return json({ opportunity: {} }); }
+  if (/^\/opportunities\/[^/]+$/.test(p)) { const o = opps.find(x => x.id === p.split("/")[2]); return o ? json({ opportunity: o }) : json({ message: "nf" }, 404); }
+  return json({});
+};
+const kv = new Map();
+const env = { GHL_SSO_KEY: "k", GHL_LOCATION_ID: LOC, GHL_API_TOKEN: "t",
+  PANEL_KV: { async get(k, t) { const v = kv.get(k); return v == null ? null : t === "json" ? JSON.parse(v) : v; }, async put(k, v) { kv.set(k, v); }, async delete(k) { kv.delete(k); }, async list() { return { keys: [], list_complete: true }; }, async getWithMetadata(k) { return { value: kv.get(k) ?? null, metadata: null }; } } };
+kv.set("cfg", JSON.stringify({ users: { "admin@example.com": { role: "admin" } } }));
+const tokA = await panelSession(env, { app: "sales", sub: "u-admin", email: "admin@example.com", name: "Admin" });
+const tokR = await panelSession(env, { app: "sales", sub: "u-rm1", email: "rm1@wylth.com", name: "RM One" });
+const act = async (tok, b) => { const r = await worker.fetch(new Request("https://p/api/action", { method: "POST", headers: { "content-type": "application/json", "X-Panel-Session": tok }, body: JSON.stringify(b) }), env, { waitUntil() {} }); return { status: r.status, body: await r.json().catch(() => ({})) }; };
+let pass = 0, fail = 0; const ok = (c, m, x = "") => { c ? pass++ : fail++; console.log((c ? "PASS " : "FAIL ") + m + (x ? "  [" + x + "]" : "")); };
+const ist = ms => new Date(ms + 198e5).toISOString();
+const day = ist(Date.now() + 3 * 864e5).slice(0, 10);
+
+// ---- Demo booked
+let r = await act(tokR, { action: "demobook", id: "opp1abcdefgh", date: day, time: "15:30", link: "https://meet.example/abc" });
+const at = Date.parse(day + "T15:30:00+05:30");
+ok(r.status === 200 && Date.parse(r.body.demoAt) === at && r.body.sent, "a demo booking is saved with its date and time", r.status + " " + JSON.stringify(r.body).slice(0, 200));
+const conf = sent.find(x => !x.scheduledTimestamp);
+ok(conf && conf.contactId === "c1" && conf.emailFrom === "rm1@wylth.com" && (conf.emailCc || []).includes("rm1@wylth.com"), "the client gets a confirmation from the RM's own mailbox, RM in copy", JSON.stringify(conf || {}).slice(0, 200));
+ok(conf && /wylth\.com/i.test(conf.html) && /meet\.example\/abc/.test(conf.html), "the email carries the meeting link and the Wylth website");
+const sch = sent.filter(x => x.scheduledTimestamp).map(x => x.scheduledTimestamp * 1000).sort();
+ok(sch.length === 2 && sch[0] === Date.parse(day + "T09:00:00+05:30") && sch[1] === at - 18e5, "reminders are scheduled for 9 am on the demo day and 30 minutes before", sch.map(ist).join(", "));
+ok(kv.has("demo:opp1abcdefgh") && puts.some(x => x.id === "opp1abcdefgh"), "the booking is stored on the lead");
+const n0 = sent.length;
+r = await act(tokR, { action: "demobook", id: "opp1abcdefgh", date: day, time: "16:00" });
+ok(r.status === 200 && deleted.length === 2 && sent.length === n0 + 3, "rebooking cancels the old reminders and schedules new ones", deleted.join(","));
+r = await act(tokR, { action: "demobook", id: "opp1abcdefgh", date: "2020-01-01", time: "10:00" });
+ok(r.status === 400, "a demo time in the past is refused", r.status + "");
+r = await act(tokR, { action: "demobook", id: "opp2abcdefgh", date: day, time: "11:00" });
+ok(r.status === 200 && !r.body.sent && r.body.warn, "a lead without an email is still booked, with a warning", JSON.stringify(r.body).slice(0, 160));
+
+// ---- Onboarding link + form
+r = await act(tokR, { action: "onblink", id: "opp1abcdefgh" });
+const url = r.body.url || "";
+ok(r.status === 200 && /^https:\/\/p\/onboard\/opp1abcdefgh\.[\w-]+$/.test(url), "the RM gets a signed onboarding link for the lead", url);
+let g = await worker.fetch(new Request(url), env, { waitUntil() {} }), html = await g.text();
+ok(g.status === 200 && /123456/.test(html) && /Payment details/.test(html) && !/password"/i.test(html) && !/type="password"/i.test(html), "the form opens without signing in, pre-filled with the ARN, and asks for no passwords", g.status + "");
+g = await worker.fetch(new Request(url.replace(/\.[\w-]+$/, ".forged")), env, { waitUntil() {} });
+ok(g.status === 404, "a link with a wrong signature is refused", g.status + "");
+const post = b => worker.fetch(new Request(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }), env, { waitUntil() {} });
+g = await post({ arn: "123456" });
+ok(g.status === 400, "a submission missing required fields is refused", g.status + "");
+const ns = sent.length;
+g = await post({ arn: "123456", clientType: "New client", paidFor: "Platform, App", amount: "50000", balance: "10000", gst: "29ABCDE1234F1Z5", kind: "arn", arnCode: "ARN-123456", pan: "ABCDE1234F", loginPassword: "secret", evil: "x" });
+const rec = JSON.parse(kv.get("onb:opp1abcdefgh") || "{}");
+ok(g.status === 200 && rec.data && rec.data.amount === "50000" && !("loginPassword" in rec.data) && !("evil" in rec.data), "the submission is saved on the lead, keeping only the form's own fields", g.status + " " + JSON.stringify(rec.data || {}).slice(0, 160));
+const cs = sent.slice(ns).find(x => x.contactId === "c-int");
+ok(cs && (cs.emailCc || []).some(x => /^aditya@wylth\.com$/i.test(x)) && cs.attachments && /\/xf\/[0-9a-f]{40}\//.test(cs.attachments[0]) && upserts.some(x => /^customer\.success@wylth\.com$/i.test(x.email)), "customer success gets the Excel file, Aditya in copy", JSON.stringify(cs || {}).slice(0, 220));
+const fx = await worker.fetch(new Request(cs.attachments[0]), env, { waitUntil() {} }), bytes = new Uint8Array(await fx.arrayBuffer());
+if (process.env.XLSX_OUT) (await import("node:fs")).writeFileSync(process.env.XLSX_OUT, bytes);
+ok(fx.status === 200 && bytes[0] === 0x50 && bytes[1] === 0x4b && Buffer.from(bytes).includes(Buffer.from("50000")), "the Excel file downloads and holds the answers", fx.status + " " + bytes.length);
+ok(puts.some(x => x.id === "opp1abcdefgh" && JSON.stringify(x.body).includes("Onboarding form")), "a remark is written on the lead");
+g = await post({ arn: "123456", clientType: "New client", paidFor: "AI", amount: "1" });
+ok(g.status === 429, "a second submission within a minute is held back", g.status + "");
+r = await act(tokR, { action: "onblink", id: "opp1abcdefgh" });
+ok(r.body.sub && r.body.sub.data.paidFor === "Platform, App", "the lead page shows what the client sent");
+
+// ---- Employee profiles
+const rows = [{ name: "RM One", mail: "rm1@wylth.com", pos: "Sales Manager", joined: "2024-04-01", imei1: "111" }, { name: "Other Person", mail: "other@wylth.com", imei1: "222" }];
+r = await act(tokR, { action: "empset", rows });
+ok(r.status === 403, "only an admin can upload employee profiles", r.status + "");
+r = await act(tokA, { action: "empset", rows });
+ok(r.status === 200, "the admin uploads employee profiles", r.status + " " + JSON.stringify(r.body).slice(0, 120));
+r = await act(tokR, { action: "empget" });
+ok(r.status === 200 && r.body.me && r.body.me.imei1 === "111" && !r.body.all && !JSON.stringify(r.body).includes("222"), "an employee sees only their own profile", JSON.stringify(r.body).slice(0, 160));
+r = await act(tokA, { action: "empget" });
+ok(r.status === 200 && Array.isArray(r.body.all) && r.body.all.length === 2, "the admin can see every profile");
+console.log(pass + " passed, " + fail + " failed"); process.exit(fail ? 1 : 0);
