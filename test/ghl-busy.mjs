@@ -9,10 +9,10 @@ globalThis.fetch = async (input, init = {}) => {
   const u = new URL(typeof input === "string" || input instanceof URL ? String(input) : input.url), m = (init.method || "GET").toUpperCase(), p = u.pathname;
   inFlight++; maxInFlight = Math.max(maxInFlight, inFlight); await new Promise(r => setTimeout(r, 5)); inFlight--;
   const body = init.body ? JSON.parse(init.body) : null;
-  if (p === "/users/") return json({ users: [{ id: "u-admin", name: "Admin", email: "admin@example.com", roles: { role: "admin" } }, { id: "u-rm1", name: "RM One", email: "rm1@example.com", roles: { role: "user" } }] });
+  if (p === "/users/") return json({ users: [{ id: "u-admin", name: "Admin", email: "admin@example.com", roles: { role: "admin" } }, { id: "u-rm1", name: "RM One", email: "rm1@example.com", roles: { role: "user" } }, { id: "u-rm2", name: "RM Two", email: "rm2@example.com", roles: { role: "user" } }] });
   if (p === "/opportunities/pipelines") return json({ pipelines: [{ id: PL, name: "Wylth Sales Pipeline – TEST (Chitra & Arpit)", stages: [{ id: "s1", name: "Fresh prospect", position: 0 }] }] });
-  if (p === "/opportunities/search") return json({ opportunities: [], meta: {} });
-  if (p === "/contacts/upsert") { if (busy > 0) { busy--; return json({ message: "Too many requests" }, 429); } return json({ new: true, contact: { id: "c-" + body.phone } }); }
+  if (p === "/opportunities/search") return json({ opportunities: u.searchParams.get("contactId") === "c-9800000020" ? [{ id: "o-old", name: "Old lead", pipelineId: PL, status: "open", assignedTo: "u-rm2" }] : [], meta: {} });
+  if (p === "/contacts/upsert") { if (busy > 0) { busy--; return json({ message: "Too many requests" }, 429); } return json({ new: body.phone !== "9800000020", contact: { id: "c-" + body.phone } }); }
   if (p === "/opportunities/" && m === "POST") { if (busy > 0) { busy--; return json({ message: "Too many requests" }, 429); } created++; return json({ opportunity: { id: "o" + created, ...body } }); }
   return json({});
 };
@@ -31,4 +31,8 @@ const snapRows = [...kv.entries()].filter(([k]) => /^snap:v1:\d+$/.test(k)).flat
 ok(snapRows.length === 10 && snapRows.every(r => r[6] === "u-rm1"), "mapped clients go straight into the shared lead snapshot, so the RM sees them without waiting for the sync", snapRows.length + " rows");
 ok(maxInFlight <= 8, "the panel never sends more than 8 GHL requests at once", "max " + maxInFlight);
 ok(Date.now() - t0 < 15000, "retries finish quickly", (Date.now() - t0) + " ms");
+const c0 = created; const arn10 = Object.keys(mfd)[10]; mfd[arn10].phone = "9800000020"; kv.set("mfd:" + arn10.slice(-2), JSON.stringify({ ...JSON.parse(kv.get("mfd:" + arn10.slice(-2))), [arn10]: mfd[arn10] }));
+const r2 = await worker.fetch(new Request("https://p/api/action", { method: "POST", headers: { "content-type": "application/json", "X-Panel-Session": tok }, body: JSON.stringify({ action: "citybatch", arns: [arn10], to: "u-rm1", city: "Indore" }) }), env, { waitUntil() {} });
+const j2 = await r2.json().catch(() => ({}));
+ok(r2.status === 200 && created === c0 && (j2.held || []).includes(arn10) && j2.heldBy && j2.heldBy[0].owner === "RM Two", "a client who already has an RM in GHL is left with that RM (checked in GHL, not just the panel's copy)", JSON.stringify(j2).slice(0, 200));
 console.log(pass + " passed, " + fail + " failed"); process.exit(fail ? 1 : 0);

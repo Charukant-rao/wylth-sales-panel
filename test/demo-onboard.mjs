@@ -33,12 +33,15 @@ const ist = ms => new Date(ms + 198e5).toISOString();
 const day = ist(Date.now() + 3 * 864e5).slice(0, 10);
 
 // ---- Demo booked
+// ---- Preview before booking: nothing sent, nothing saved
+{ const pr = await act(tokR, { action: "demobook", preview: true, id: "opp1abcdefgh", date: day, time: "15:30", link: "https://meet.example/abc" });
+  ok(pr.status === 200 && pr.body.preview && /Your Wylth demo/.test(pr.body.preview.subject) && /meet\.example\/abc/.test(pr.body.preview.html) && pr.body.preview.to === "partner@client.test" && sent.length === 0 && puts.length === 0 && !kv.has("demo:opp1abcdefgh"), "Preview email shows the exact email and recipients without sending or saving anything", JSON.stringify(pr.body).slice(0, 160)); }
 let r = await act(tokR, { action: "demobook", id: "opp1abcdefgh", date: day, time: "15:30", link: "https://meet.example/abc" });
 const at = Date.parse(day + "T15:30:00+05:30");
 ok(r.status === 200 && Date.parse(r.body.demoAt) === at && r.body.sent, "a demo booking is saved with its date and time", r.status + " " + JSON.stringify(r.body).slice(0, 200));
 const conf = sent[0];
 ok(sent.length === 1 && !sent.some(x => x.scheduledTimestamp), "only the invite goes out now; nothing relies on GHL's 'send later' (it sent reminders at once)", sent.length + " sent");
-ok(conf && conf.contactId === "c1" && conf.emailFrom === "rm1@connect.mywylth.com" && (conf.emailCc || []).includes("rm1@wylth.com"), "without Microsoft, GHL sends as the RM on Wylth's verified sending domain, RM in copy", JSON.stringify(conf || {}).slice(0, 200));
+ok(conf && conf.contactId === "c1" && conf.emailFrom === "rm1@wylth.com" && (conf.emailCc || []).includes("rm1@wylth.com"), "the invite is sent from the RM's own company email ID, RM in copy", JSON.stringify(conf || {}).slice(0, 200));
 ok(conf && /wylth\.com/i.test(conf.html) && /meet\.example\/abc/.test(conf.html), "the email carries the meeting link and the Wylth website");
 const remq = () => JSON.parse(kv.get("remq") || "[]");
 const sch = remq().map(x => x.at).sort();
@@ -53,6 +56,10 @@ await worker.scheduled({ cron: "*/5 * * * *" }, env, { waitUntil() {} });
 ok(sent.length === nq + 1 && remq().length === 1 && sent[sent.length - 1].subject === q[0].subject, "the panel's 5-minute job sends a reminder when it is due and keeps the later one", (sent.length - nq) + " sent, " + remq().length + " left");
 await worker.scheduled({ cron: "*/5 * * * *" }, env, { waitUntil() {} });
 ok(sent.length === nq + 1, "a reminder is never sent twice");
+{ const ml = await act(tokR, { action: "mlog", id: "opp1abcdefgh" }); const ns2 = sent.length;
+  ok(ml.status === 200 && ml.body.mails.length >= 2 && ml.body.mails.some(m => m.kind === "Demo invite" && m.html.includes("Your Wylth demo")) && ml.body.mails.some(m => m.kind === "Reminder") && ml.body.queued.length >= 1, "the lead keeps a history of the emails sent (and the scheduled reminders) to preview", ml.body.mails.length + " sent, " + ml.body.queued.length + " scheduled");
+  const rs = await act(tokR, { action: "mresend", id: "opp1abcdefgh", i: 0 });
+  ok(rs.status === 200 && sent.length === ns2 + 1 && sent[sent.length - 1].subject === ml.body.mails[0].subject && sent[sent.length - 1].emailFrom === "rm1@wylth.com", "Resend sends the same email again from the RM's address", rs.status + " " + JSON.stringify(rs.body)); }
 r = await act(tokR, { action: "demobook", id: "opp1abcdefgh", date: "2020-01-01", time: "10:00" });
 ok(r.status === 400, "a demo time in the past is refused", r.status + "");
 ok(puts.some(x => JSON.stringify(x.body).includes(day + " 16:00")) && kv.get("fmt:demoAt"), "GHL's date-time format is found (\"Please enter a valid date and time\" fixed) and remembered", kv.get("fmt:demoAt") + "");
