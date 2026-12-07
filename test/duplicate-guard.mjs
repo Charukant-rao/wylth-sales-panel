@@ -195,7 +195,11 @@ ok(opps.find(o => o.id === "o-pool2").assignedTo === "" && r.body.status.ambiguo
 // Map a city: only free clients are mapped, held ones are never touched
 reset(); opps.push({ id: "o-free", name: "ARN-901", pipelineId: PL, pipelineStageId: "s1", status: "open", contactId: "c-exist", assignedTo: "", locationId: LOC });
 r = await actA({ action: "assignmany", rm: "u-rm1", ids: ["o-exist", "o-free"], onlyFree: true, why: "City mapping (Pune)" });
-ok(r.status === 200 && opps[0].assignedTo === "u-rm2" && opps[1].assignedTo === "u-rm1" && (r.body.held || []).includes("o-exist"), "city mapping moves only the free pool lead and leaves the held one with its RM", r.status + " " + JSON.stringify(r.body).slice(0, 140));
+ok(r.status === 200 && opps[0].assignedTo === "u-rm2" && (r.body.held || []).includes("o-exist"), "city mapping never moves a lead that already has an RM", r.status + " " + JSON.stringify(r.body).slice(0, 140));
+ok(opps[1].assignedTo === "u-rm2" && (r.body.held || []).includes("o-free"), "a pool lead of a client who is already with an RM goes to that same RM, not to the new one", "o-free now with " + opps[1].assignedTo);
+reset(); opps.push({ id: "o-free2", name: "ARN-903", pipelineId: PL, pipelineStageId: "s1", status: "open", contactId: "c-new9", assignedTo: "", locationId: LOC });
+r = await actA({ action: "assignmany", rm: "u-rm1", ids: ["o-free2"], onlyFree: true, why: "City mapping (Pune)" });
+ok(r.status === 200 && opps.find(o => o.id === "o-free2").assignedTo === "u-rm1", "a truly free pool lead is mapped to the chosen RM", JSON.stringify(r.body).slice(0, 120));
 reset(); opps[0].name = "ARN-902"; opps[0].updatedAt = new Date(Date.now() - 90 * 864e5).toISOString();
 r = await actA({ action: "arnclaim", arn: "902", to: "u-rm1", freeOnly: true });
 ok(r.status === 409 && opps[0].assignedTo === "u-rm2", "city mapping never takes over a lead from its RM, even after 60 quiet days", r.status + " " + (r.body.error || ""));
