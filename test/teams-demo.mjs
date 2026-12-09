@@ -45,8 +45,9 @@ ok(r.status === 200 && r.body.teams && r.body.link === "https://teams.microsoft.
 ok(ev && ev.body.isOnlineMeeting && ev.body.onlineMeetingProvider === "teamsForBusiness" && ev.body.start.dateTime === day + "T15:30:00" && ev.body.end.dateTime === day + "T16:30:00" && ev.body.start.timeZone === "India Standard Time", "the meeting is on the RM's own calendar at the right IST time and length", JSON.stringify(ev && ev.body.start) + " " + JSON.stringify(ev && ev.body.end));
 ok(ev && ev.body.attendees[0].emailAddress.address === "partner@client.test" && /wylth\.com/.test(ev.body.body.content) && ev.auth === "Bearer gtok", "the client is invited (Outlook sends the invite) and the invite carries the Wylth website");
 ok(tokens[0] && /grant_type=client_credentials/.test(tokens[0]) && /graph\.microsoft\.com%2F\.default/.test(tokens[0]), "the panel signs in to Microsoft Graph with its own app (no user password)");
-const rems = JSON.parse(kv.get("remq") || "[]");
-ok(sent.length === 0 && rems.length === 2 && rems.every(x => x.html.includes("https://teams.microsoft.com/l/meetup-join/abc") && x.from === "rm1@wylth.com"), "no duplicate email invite; both queued reminders carry the Teams link", sent.length + " emails, " + rems.length + " reminders");
+const rems = JSON.parse(kv.get("remq") || "[]").filter(x => x.type !== "note"), toClient = sent.filter(x => x.type === "Email" && x.contactId === "c1");
+ok(toClient.length === 0 && rems.length === 2 && rems.every(x => x.html.includes("https://teams.microsoft.com/l/meetup-join/abc") && x.from === "rm1@wylth.com"), "no duplicate email invite; both queued reminders carry the Teams link", toClient.length + " emails, " + rems.length + " reminders");
+ok(graph.some(g => g.p.endsWith("/sendMail") && /^Demo booked:/.test(g.body.message.subject) && g.body.message.toRecipients[0].emailAddress.address === "rm1@wylth.com" && g.body.message.body.content.includes("teams.microsoft.com")), "the RM gets a 'Demo booked' email from their own Outlook with the Teams link");
 r = await act({ action: "demoget", id: "opp1abcdefgh" });
 ok(r.body.demo && r.body.demo.teams && r.body.demo.link.includes("teams.microsoft.com") && r.body.demo.dur === 60, "the lead page can show the Teams link", JSON.stringify(r.body).slice(0, 160));
 const g0 = graph.length;
@@ -60,7 +61,7 @@ r = await act({ action: "demobook", id: "opp2abcdefgh", date: day, time: "11:00"
 ok(r.status === 200 && r.body.teams && r.body.link && /WhatsApp/.test(r.body.warn), "a lead without email still gets a Teams meeting on the RM's calendar, with a hint to share the link", JSON.stringify(r.body).slice(0, 200));
 const n0 = sent.length;
 r = await act({ action: "demobook", id: "opp1abcdefgh", date: day, time: "15:00", mode: "link", link: "https://meet.google.com/abc-defg-hij" });
-const sm = graph.filter(g => g.p.endsWith("/sendMail")).pop();
+const sm = graph.filter(g => g.p.endsWith("/sendMail") && g.body.message.toRecipients[0].emailAddress.address !== "rm1@wylth.com").pop();
 ok(r.status === 200 && !r.body.teams && sm && /\/users\/rm1%40wylth\.com\/sendMail$/.test(sm.p) && sm.body.message.toRecipients[0].emailAddress.address === "partner@client.test" && sm.body.message.body.content.includes("meet.google.com") && sm.body.saveToSentItems, "own link (Google Meet etc.): the invite is sent from the RM's own Outlook mailbox and saved in their Sent Items", JSON.stringify(r.body).slice(0, 120));
 ok(sent.slice(n0).some(x => x.type === "InternalComment" && /Outlook/.test(x.message)) && !sent.slice(n0).some(x => x.type === "Email"), "GHL gets a note on the conversation instead of a second email");
 denyGraph = true; const n1 = sent.length;
