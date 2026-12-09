@@ -83,26 +83,59 @@ r = await act(tokR, { action: "onblink", id: "opp1abcdefgh" });
 const url = r.body.url || "";
 ok(r.status === 200 && /^https:\/\/p\/onboard\/opp1abcdefgh\.[\w-]+$/.test(url), "the RM gets a signed onboarding link for the lead", url);
 let g = await worker.fetch(new Request(url), env, { waitUntil() {} }), html = await g.text();
-ok(g.status === 200 && /123456/.test(html) && /Payment details/.test(html) && !/password"/i.test(html) && !/type="password"/i.test(html), "the form opens without signing in, pre-filled with the ARN, and asks for no passwords", g.status + "");
+ok(g.status === 200 && /ARN-123456/.test(html) && /Payment details/.test(html) && !/Discount/i.test(html), "the form opens without signing in, pre-filled with the ARN, and has no discount field", g.status + "");
+const fidM = html.match(/WYL-ONB-\d{4}-\d{4}/);
+ok(!!fidM && r.body.fid === fidM[0], "every form has its own Form ID, shown on the form and in the panel", (fidM || [""])[0] + " / " + r.body.fid);
+ok(/"partnerCat"/.test(html) && /"authName"/.test(html) && /"bsePass"/.test(html) && /"nseSecret"/.test(html) && /"mfuUser"/.test(html) && /"fnQ8"/.test(html), "the form carries the V3 fields: category-dependent ones, BSE / NSE / MFU details, RTA and Fundsnet logins");
 g = await worker.fetch(new Request(url.replace(/\.[\w-]+$/, ".forged")), env, { waitUntil() {} });
 ok(g.status === 404, "a link with a wrong signature is refused", g.status + "");
 const post = b => worker.fetch(new Request(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }), env, { waitUntil() {} });
-g = await post({ arn: "123456" });
+g = await post({ data: { arnCode: "ARN-123456" } });
 ok(g.status === 400, "a submission missing required fields is refused", g.status + "");
+// partial fill: saved as a draft and filled back in next time
+const ns0 = sent.length;
+g = await post({ draft: 1, data: { kind: "arn", partnerCat: "Private Limited Company", entityName: "Sample Advisors Pvt Ltd", regNo: "U00000MH2020PTC000000", evil: "x" } });
+ok(g.status === 200 && JSON.parse(kv.get("onbd:opp1abcdefgh") || "{}").data.regNo === "U00000MH2020PTC000000" && sent.length === ns0, "a half-filled form is saved as a draft (nothing emailed)", g.status + "");
+html = await (await worker.fetch(new Request(url), env, { waitUntil() {} })).text();
+ok(/U00000MH2020PTC000000/.test(html) && /Private Limited Company","entityName/.test(html.replace(/\\/g, "")) || /U00000MH2020PTC000000/.test(html), "opening the link again shows the saved answers", "");
+r = await act(tokR, { action: "onblink", id: "opp1abcdefgh" });
+ok(r.body.draft && r.body.draft.at && !r.body.sub, "the RM sees that the client has started the form", JSON.stringify(r.body.draft));
+const full = { kind: "arn", nEnt: "1", clientType: "New client", paidFor: "Platform, App", amount: "50000", balance: "10000", discount: "999", partnerType: "Distributor", partnerCat: "Private Limited Company", entityName: "Sample Advisors Pvt Ltd", arnName: "Sample Advisors", pan: "abcde1234f", doi: "2020-04-01", regNo: "U00000MH2020PTC000000", authName: "Sample Director", authDesig: "Director", authPan: "ABCDE1234G", nationality: "Indian", mobile: "9800000001", email: "partner@client.test", address: "1 Test Road, Pune", arnCode: "ARN-123456", arnValidity: "2028-08-22", sif: "No", pms: "Yes", aprn: "APRN00001", aprnValidity: "2027-01-01", aif: "No", platYN: "Yes", plats: "BSE, NSE", platDefault: "NSE", bseMember: "1234", bseUser: "bseuser", bsePass: "bse-secret", nseUser: "nseapi", nseMember: "1032333", nseKeyMember: "km-secret", nseSecret: "nse-secret", kfinPass: "kfin-secret", fnQ1: "Pune", invName: "Sample Advisors Pvt Ltd", invAddress: "1 Test Road, Pune", evil: "x" };
+g = await post({ data: Object.assign({}, full, { regNo: "", bsePass: "" }) });
+ok(g.status === 400 && /Registration number/.test((await g.json()).error) , "fields that depend on the category or platform are required when they apply (CIN for a company, BSE password)", g.status + "");
+g = await post({ data: Object.assign({}, full, { partnerCat: "Individual", dob: "", regNo: "", authName: "" }) });
+ok(g.status === 400 && /Date of birth/.test((await g.json()).error), "an individual must give a date of birth instead", g.status + "");
 const ns = sent.length;
-g = await post({ arn: "123456", clientType: "New client", paidFor: "Platform, App", amount: "50000", balance: "10000", gst: "29ABCDE1234F1Z5", kind: "arn", arnCode: "ARN-123456", pan: "ABCDE1234F", loginPassword: "secret", evil: "x" });
+g = await post({ data: full });
 const rec = JSON.parse(kv.get("onb:opp1abcdefgh") || "{}");
-ok(g.status === 200 && rec.data && rec.data.amount === "50000" && !("loginPassword" in rec.data) && !("evil" in rec.data), "the submission is saved on the lead, keeping only the form's own fields", g.status + " " + JSON.stringify(rec.data || {}).slice(0, 160));
+ok(g.status === 200 && rec.data && rec.data.amount === "50000" && rec.data.pan === "ABCDE1234F" && !("discount" in rec.data) && !("evil" in rec.data) && rec.fid === fidM[0] && !kv.has("onbd:opp1abcdefgh"), "the submission is saved with its Form ID, keeping only the form's own fields (no discount), and the draft is cleared", g.status + " " + JSON.stringify(rec.data || {}).slice(0, 160));
 const cs = sent.slice(ns).find(x => x.contactId === "c-int");
-ok(cs && (cs.emailCc || []).some(x => /^aditya@wylth\.com$/i.test(x)) && cs.attachments && /\/xf\/[0-9a-f]{40}\//.test(cs.attachments[0]) && upserts.some(x => /^customer\.success@wylth\.com$/i.test(x.email)), "customer success gets the Excel file, Aditya in copy", JSON.stringify(cs || {}).slice(0, 220));
+ok(cs && (cs.emailCc || []).includes("rm1@wylth.com") && (cs.emailCc || []).length >= 3 && cs.attachments && /\/xf\/[0-9a-f]{40}\//.test(cs.attachments[0]) && upserts.some(x => /^customer\.success@/i.test(x.email)) && cs.subject.includes(fidM[0]), "customer success gets the Excel file with the Form ID, the RM and the sales head in copy", JSON.stringify(cs || {}).slice(0, 260));
+ok(cs && !/bse-secret|nse-secret/.test(cs.html), "passwords are only in the Excel file, not in the email text");
 const fx = await worker.fetch(new Request(cs.attachments[0]), env, { waitUntil() {} }), bytes = new Uint8Array(await fx.arrayBuffer());
 if (process.env.XLSX_OUT) (await import("node:fs")).writeFileSync(process.env.XLSX_OUT, bytes);
-ok(fx.status === 200 && bytes[0] === 0x50 && bytes[1] === 0x4b && Buffer.from(bytes).includes(Buffer.from("50000")), "the Excel file downloads and holds the answers", fx.status + " " + bytes.length);
-ok(puts.some(x => x.id === "opp1abcdefgh" && JSON.stringify(x.body).includes("Onboarding form")), "a remark is written on the lead");
-g = await post({ arn: "123456", clientType: "New client", paidFor: "AI", amount: "1" });
+const xs = Buffer.from(bytes).toString("latin1");
+ok(fx.status === 200 && bytes[0] === 0x50 && bytes[1] === 0x4b && xs.includes("50000") && xs.includes("Default onboarding platform (MFU/BSE/NSE)") && xs.includes("bse-secret") && xs.includes("U00000MH2020PTC000000") && xs.includes("ARN 1 (Primary)"), "the Excel file follows the V3 layout and holds the answers, platform logins included", fx.status + " " + bytes.length);
+ok(puts.some(x => x.id === "opp1abcdefgh" && JSON.stringify(x.body).includes("Onboarding form " + fidM[0])), "a remark with the Form ID is written on the lead");
+g = await post({ data: full });
 ok(g.status === 429, "a second submission within a minute is held back", g.status + "");
 r = await act(tokR, { action: "onblink", id: "opp1abcdefgh" });
-ok(r.body.sub && r.body.sub.data.paidFor === "Platform, App", "the lead page shows what the client sent");
+ok(r.body.sub && r.body.sub.data.paidFor === "Platform, App" && r.body.sub.data.bsePass !== "bse-secret", "the lead page shows what the client sent, with passwords hidden", JSON.stringify(r.body.sub && r.body.sub.data.bsePass));
+html = await (await worker.fetch(new Request(url), env, { waitUntil() {} })).text();
+ok(!/bse-secret/.test(html) && /Leave blank to keep it/.test(html), "opening the link after submitting does not show the saved passwords again");
+{ const k = kv.get("onb:opp1abcdefgh"); const o = JSON.parse(k); o.at = new Date(Date.now() - 12e4).toISOString(); kv.set("onb:opp1abcdefgh", JSON.stringify(o));
+  g = await post({ data: Object.assign({}, full, { bsePass: "", nseSecret: "", amount: "60000" }) });
+  const r2 = JSON.parse(kv.get("onb:opp1abcdefgh"));
+  ok(g.status === 200 && r2.data.bsePass === "bse-secret" && r2.data.amount === "60000" && r2.n === 2, "an update without retyping passwords keeps the saved ones", g.status + ""); }
+{ const nb = sent.length; const pv = await act(tokR, { action: "onbsend", id: "opp1abcdefgh", preview: true });
+  ok(pv.status === 200 && pv.body.preview.to === "partner@client.test" && /onboard\//.test(pv.body.preview.html) && sent.length === nb, "Preview of the form email to the client");
+  const sd = await act(tokR, { action: "onbsend", id: "opp1abcdefgh" });
+  const m = sent[sent.length - 1];
+  ok(sd.status === 200 && m.contactId === "c1" && m.emailFrom === "rm1@wylth.com" && /WYL-ONB-/.test(m.subject), "the RM can email the form link to the client from their own address", JSON.stringify(m).slice(0, 160)); }
+{ const up = await post({ upload: 1, name: "logo.png", type: "image/png", data: "data:image/png;base64," + Buffer.from("PNGDATA").toString("base64") });
+  const uj = await up.json(); ok(up.status === 200 && /\/xf\/[0-9a-f]{40}\//.test(uj.url), "the client can upload a logo", up.status + "");
+  const bad = await post({ upload: 1, name: "x.exe", type: "application/x-msdownload", data: "data:application/x-msdownload;base64,AAAA" });
+  ok(bad.status === 400, "other file types are refused"); }
 
 // ---- Employee profiles
 const rows = [{ name: "RM One", mail: "rm1@wylth.com", pos: "Sales Manager", joined: "2024-04-01", imei1: "111" }, { name: "Other Person", mail: "other@wylth.com", imei1: "222" }];
