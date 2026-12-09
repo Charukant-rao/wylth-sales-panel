@@ -62,6 +62,8 @@ ok(sent.length === nq + 1, "a reminder is never sent twice");
   ok(rs.status === 200 && sent.length === ns2 + 1 && sent[sent.length - 1].subject === ml.body.mails[0].subject && sent[sent.length - 1].emailFrom === "rm1@wylth.com", "Resend sends the same email again from the RM's address", rs.status + " " + JSON.stringify(rs.body)); }
 r = await act(tokR, { action: "demobook", id: "opp1abcdefgh", date: "2020-01-01", time: "10:00" });
 ok(r.status === 400, "a demo time in the past is refused", r.status + "");
+{ const nt = await act(tokR, { action: "demobook", id: "opp1abcdefgh", date: day, time: "03:00" });
+  ok(nt.status === 400 && /3:00 AM/.test(nt.body.error || "") && /PM/.test(nt.body.error || ""), "a demo at 3:00 AM is stopped with a hint to pick PM (RMs had booked 2-3 AM by mistake)", nt.body.error || ""); }
 ok(puts.some(x => JSON.stringify(x.body).includes(day + " 16:00")) && kv.get("fmt:demoAt"), "GHL's date-time format is found (\"Please enter a valid date and time\" fixed) and remembered", kv.get("fmt:demoAt") + "");
 rejectAll = true; const nRe = sent.length;
 r = await act(tokR, { action: "demobook", id: "opp1abcdefgh", date: day, time: "17:00" });
