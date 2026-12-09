@@ -40,6 +40,8 @@ ok(em && em.emailFrom === "rm1@wylth.com", "it is sent from the lead's RM's comp
 ok(em && (em.emailCc || []).includes("rm1@wylth.com") && (em.emailCc || []).includes("arpit@wylth.com"), "the RM and the sales head are in CC", JSON.stringify(em && em.emailCc));
 ok(em && (em.emailCc || []).includes("ops@wylth.com"), "whoever sent it on the RM's behalf is in CC too");
 ok(em && em.attachments && em.attachments[0] === url, "the proforma PDF is attached");
+ok(em && /Your quotation/.test(em.html) && /Total payable \(incl\. GST\)/.test(em.html) && /<table/.test(em.html) && /100% yours/.test(em.html) && /onboard\//.test(em.html) && /WYL\/PI\//.test(em.html) && /Thanks &amp; Regards/.test(em.html), "the email is the full proposal: quotation table, revenue model, next steps with the onboarding form, RM signature");
+if (process.env.HTML_OUT) (await import("node:fs")).writeFileSync(process.env.HTML_OUT, em.html);
 // Once Microsoft approval is in: sent from the RM's own Outlook with the PDF attached
 env = mkEnv({ MS_TENANT_ID: "tid", MS_CLIENT_ID: "cid", MS_CLIENT_SECRET: "sec", MS_AUTHORITY: "https://login.test", GRAPH_BASE: "https://graph.test/v1.0" }); graphOk = true; const n0 = sent.length;
 r = await act({ action: "qsend", id: opp.id, rev, channel: "email", url, text: "Hello again", subject: "Proforma invoice from Wylth" });
