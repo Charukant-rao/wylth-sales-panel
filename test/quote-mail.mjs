@@ -48,4 +48,12 @@ r = await act({ action: "qsend", id: opp.id, rev, channel: "email", url, text: "
 const sm = graph.filter(g => g.p.endsWith("/sendMail")).pop();
 ok(r.status === 200 && sm && /\/users\/rm1%40wylth\.com\/sendMail$/.test(sm.p) && sm.body.message.ccRecipients.some(c => c.emailAddress.address === "arpit@wylth.com") && sm.body.message.attachments && sm.body.message.attachments[0].name === "Proforma-test.pdf" && Buffer.from(sm.body.message.attachments[0].contentBytes, "base64").toString().startsWith("%PDF"), "with Microsoft approval it goes from the RM's own Outlook, sales head in CC, PDF attached", JSON.stringify(sm && sm.body.message.ccRecipients));
 ok(!sent.slice(n0).some(x => x.type === "Email"), "no second copy through GHL");
+ok(sm && sm.body.message.ccRecipients.some(c => c.emailAddress.address === "rm1@wylth.com"), "the sender also gets a copy in their inbox (so the sales head gets one when he sends himself)");
+r = await act({ action: "mresend", id: opp.id, i: 0 });
+const rs = graph.filter(g => g.p.endsWith("/sendMail")).pop();
+ok(r.status === 200 && rs !== sm && rs.body.message.attachments && rs.body.message.attachments[0].name === "Proforma-test.pdf" && rs.body.message.ccRecipients.some(c => c.emailAddress.address === "arpit@wylth.com"), "Resend from Emails sent keeps the PDF attachment and the sales head copy", JSON.stringify(rs && rs.body.message.ccRecipients));
+{ const k = "mlog:" + opp.id, ml = JSON.parse(await env.PANEL_KV.get(k)); ml.forEach(m => delete m.att); await env.PANEL_KV.put(k, JSON.stringify(ml));
+  const i = ml.findIndex(m => m.kind === "Quotation"); r = await act({ action: "mresend", id: opp.id, i });
+  const r2 = graph.filter(g => g.p.endsWith("/sendMail")).pop();
+  ok(r.status === 200 && r2.body.message.attachments && r2.body.message.attachments[0].name === "Proforma-test.pdf", "an older quotation email (sent before this fix) is resent with the latest proforma attached", r.status + ""); }
 console.log(pass + " passed, " + fail + " failed"); process.exit(fail ? 1 : 0);

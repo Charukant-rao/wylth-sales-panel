@@ -100,7 +100,8 @@ html = await (await worker.fetch(new Request(url), env, { waitUntil() {} })).tex
 ok(/U00000MH2020PTC000000/.test(html) && /Private Limited Company","entityName/.test(html.replace(/\\/g, "")) || /U00000MH2020PTC000000/.test(html), "opening the link again shows the saved answers", "");
 r = await act(tokR, { action: "onblink", id: "opp1abcdefgh" });
 ok(r.body.draft && r.body.draft.at && !r.body.sub, "the RM sees that the client has started the form", JSON.stringify(r.body.draft));
-const full = { kind: "arn", nEnt: "1", clientType: "New client", paidFor: "Platform, App", amount: "50000", balance: "10000", discount: "999", partnerType: "Distributor", partnerCat: "Private Limited Company", entityName: "Sample Advisors Pvt Ltd", arnName: "Sample Advisors", pan: "abcde1234f", doi: "2020-04-01", regNo: "U00000MH2020PTC000000", authName: "Sample Director", authDesig: "Director", authPan: "ABCDE1234G", nationality: "Indian", mobile: "9800000001", email: "partner@client.test", address: "1 Test Road, Pune", arnCode: "ARN-123456", arnValidity: "2028-08-22", sif: "No", pms: "Yes", aprn: "APRN00001", aprnValidity: "2027-01-01", aif: "No", platYN: "Yes", plats: "BSE, NSE", platDefault: "NSE", bseMember: "1234", bseUser: "bseuser", bsePass: "bse-secret", nseUser: "nseapi", nseMember: "1032333", nseKeyMember: "km-secret", nseSecret: "nse-secret", kfinPass: "kfin-secret", fnQ1: "Pune", invName: "Sample Advisors Pvt Ltd", invAddress: "1 Test Road, Pune", prodApp: "Yes", prodWeb: "Yes", appName: "Sample Wealth", appPlay: "No", appApple: "No", webHasDomain: "Yes", webDomain: "samplewealth.test", webBizName: "Sample Wealth", webPages: "Home, About us", evil: "x" };
+const LOGO_URL = (await (await post({ upload: 1, name: "logo.png", type: "image/png", data: "data:image/png;base64," + Buffer.from("PNGDATA").toString("base64") })).json()).url;
+const full = { kind: "arn", nEnt: "1", clientType: "New client", paidFor: "Platform, App", amount: "50000", balance: "10000", discount: "999", partnerType: "Distributor", partnerCat: "Private Limited Company", entityName: "Sample Advisors Pvt Ltd", arnName: "Sample Advisors", pan: "abcde1234f", doi: "2020-04-01", regNo: "U00000MH2020PTC000000", authName: "Sample Director", authDesig: "Director", authPan: "ABCDE1234G", nationality: "Indian", mobile: "9800000001", email: "partner@client.test", address: "1 Test Road, Pune", arnCode: "ARN-123456", arnValidity: "2028-08-22", sif: "No", pms: "Yes", aprn: "APRN00001", aprnValidity: "2027-01-01", aif: "No", platYN: "Yes", plats: "BSE, NSE", platDefault: "NSE", bseMember: "1234", bseUser: "bseuser", bsePass: "bse-secret", nseUser: "nseapi", nseMember: "1032333", nseKeyMember: "km-secret", nseSecret: "nse-secret", kfinPass: "kfin-secret", fnQ1: "Pune", invName: "Sample Advisors Pvt Ltd", invAddress: "1 Test Road, Pune", prodApp: "Yes", prodWeb: "Yes", appName: "Sample Wealth", appPlay: "No", appApple: "No", webHasDomain: "Yes", webDomain: "samplewealth.test", webBizName: "Sample Wealth", webPages: "Home, About us", webCurrent: "www.oldsite.test", webServices: "Mutual funds", logo: LOGO_URL, evil: "x" };
 g = await post({ data: Object.assign({}, full, { regNo: "", bsePass: "" }) });
 ok(g.status === 400 && /Registration number/.test((await g.json()).error) , "fields that depend on the category or platform are required when they apply (CIN for a company, BSE password)", g.status + "");
 g = await post({ data: Object.assign({}, full, { partnerCat: "Individual", dob: "", regNo: "", authName: "" }) });
@@ -144,6 +145,12 @@ ok(!/bse-secret/.test(html) && /Leave blank to keep it/.test(html), "opening the
   const web = sent.find(x => /Website team/.test(x.subject || "")), app = sent.find(x => /App team/.test(x.subject || ""));
   ok(web && /samplewealth\.test/.test(web.html) && !/bse-secret/.test(web.html) && /\/otu\/opp1abcdefgh\.web\./.test(web.html) && (web.emailCc || []).includes("rm1@wylth.com"), "the website team's email has the website requirements and its own update link, RM in copy, no passwords");
   ok(app && /Sample Wealth/.test(app.html) && !/samplewealth\.test/.test(app.html), "the app team's email has only the app requirements");
+  ok(upserts.some(x => /^wylth\.operations@/i.test(x.email)) && upserts.some(x => /^application\.support@/i.test(x.email)), "ops mail goes to the operations mailbox and app mail to the application support mailbox");
+  ok(web && web.attachments && web.attachments.length === 2 && web.attachments.includes(LOGO_URL) && /Logo:/.test(web.html), "the website team gets an Excel of the website details and the logo file", JSON.stringify(web && web.attachments));
+  { const wx = web.attachments.find(u => u !== LOGO_URL), fx2 = await worker.fetch(new Request(wx), env, { waitUntil() {} }), xs2 = Buffer.from(await fx2.arrayBuffer()).toString("latin1");
+    ok(fx2.status === 200 && xs2.includes("Current website") && xs2.includes("www.oldsite.test") && xs2.includes("Services offered / products offered") && xs2.includes(LOGO_URL), "the website Excel has current website, services / products offered and the logo link");
+    const lf = await worker.fetch(new Request(LOGO_URL), env, { waitUntil() {} });
+    ok(lf.headers.get("content-type") === "image/png", "the logo downloads as an image", lf.headers.get("content-type")); }
   const ops = sent.find(x => /Operations/.test(x.subject || ""));
   ok(ops && ops.attachments && ops.attachments.length === 1, "operations gets the full Excel for due diligence");
   const csm = sent.filter(x => /^Onboarding form WYL-ONB/.test(x.subject || "")).pop();
@@ -155,17 +162,17 @@ ok(!/bse-secret/.test(html) && /Leave blank to keep it/.test(html), "opening the
   const bad2 = await worker.fetch(new Request(link.replace(".web.", ".app.")), env, { waitUntil() {} });
   ok(bad2.status === 404, "a link can't be reused for another team");
   const n0 = sent.length;
-  g2 = await worker.fetch(new Request(link, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "by=Web+Person&s=In+progress&note=Domain+checked" }), env, { waitUntil() {} });
+  g2 = await worker.fetch(new Request(link, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "by=Web+Person&s=Welcome+call+done&note=Domain+checked" }), env, { waitUntil() {} });
   const ot2 = JSON.parse(kv.get("ot:opp1abcdefgh"));
   const upd = sent.slice(n0).find(x => /Onboarding update/.test(x.subject || ""));
-  ok(g2.status === 200 && ot2.teams.web.s === "In progress" && ot2.stage === "In progress" && upd && /Domain checked/.test(upd.html) && JSON.parse(kv.get("notif:u-rm1") || "[]").some(n => /Website team marked In progress/.test(n.text)), "a team update is saved, emailed to the RM and the sales head, and shown as a panel notice", (upd && upd.subject) || "");
+  ok(g2.status === 200 && ot2.teams.web.s === "Welcome call done" && ot2.stage === "In progress" && upd && /Domain checked/.test(upd.html) && JSON.parse(kv.get("notif:u-rm1") || "[]").some(n => /Website team marked Welcome call done/.test(n.text)), "a team update is saved, emailed to the RM and the sales head, and shown as a panel notice", (upd && upd.subject) || "");
   r = await act(tokR, { action: "otlist" });
-  ok(r.status === 200 && r.body.items.length === 1 && r.body.items[0].teams.web.s === "In progress" && !r.body.items[0].file, "the RM sees the client in the Onboarding tracker (without the Excel link)", JSON.stringify(r.body).slice(0, 160));
+  ok(r.status === 200 && r.body.items.length === 1 && r.body.items[0].teams.web.s === "Welcome call done" && !r.body.items[0].file, "the RM sees the client in the Onboarding tracker (without the Excel link)", JSON.stringify(r.body).slice(0, 160));
   r = await act(tokR, { action: "otupd", id: "opp1abcdefgh", team: "ops", s: "Done" });
   ok(r.status === 403, "an RM can't change a team's status");
   r = await act(tokR, { action: "otupd", id: "opp1abcdefgh", team: "sales", note: "Client travelling till Monday" });
   ok(r.status === 200 && r.body.item.log[0].text === "Client travelling till Monday", "an RM can add a note for everyone");
-  for (const k of ["cs", "ops", "app", "web"]) r = await act(tokA, { action: "otupd", id: "opp1abcdefgh", team: k, s: "Done", note: k + " done" });
+  for (const k of ["cs", "ops", "app", "web"]) r = await act(tokA, { action: "otupd", id: "opp1abcdefgh", team: k, s: k === "web" ? "Website done and handed over to client" : "Done", note: k + " done" });
   const fin = sent.filter(x => /Onboarding complete/.test(x.subject || ""));
   ok(r.status === 200 && r.body.item.stage === "Live" && fin.length === 1, "when every team is done the client shows as Live and everyone gets one 'complete' email", r.body.item && r.body.item.stage); }
 
