@@ -152,55 +152,113 @@ ok(!/bse-secret/.test(html) && /Leave blank to keep it/.test(html), "opening the
   const uj = await up.json(); ok(up.status === 200 && /\/xf\/[0-9a-f]{40}\//.test(uj.url), "the client can upload a logo", up.status + "");
   const bad = await post({ upload: 1, name: "x.exe", type: "application/x-msdownload", data: "data:application/x-msdownload;base64,AAAA" });
   ok(bad.status === 400, "other file types are refused"); }
-// Onboarding tracker
+// Onboarding tracker (staged flow: customer success -> service RM -> app support + ops -> welcome mail)
 { const ot = JSON.parse(kv.get("ot:opp1abcdefgh") || "null");
-  ok(ot && ["cs", "ops", "app", "web"].every(k => ot.teams[k] && ot.teams[k].s === "Not started") && ot.app && ot.web && JSON.parse(kv.get("ot:index")).includes("opp1abcdefgh"), "submitting the form opens a tracker with customer success, operations, app and website", JSON.stringify(ot && ot.teams));
+  ok(ot && ot.flow === 2 && ["cs", "app", "web"].every(k => ot.teams[k] && ot.teams[k].s === "Not started") && ["srm", "asup", "ops"].every(k => ot.teams[k] && ot.teams[k].wait) && JSON.parse(kv.get("ot:index")).includes("opp1abcdefgh"), "submitting the form opens customer success, app and website now; service RM, app support and ops wait their turn", JSON.stringify(ot && ot.teams));
   const subj = sent.map(x => x.subject || "");
-  ok(["Operations", "App team", "Website team"].every(n => subj.some(s => s.startsWith("NEW ONBOARDING DETAILS-ARN-123456 | ") && s.includes(n))), "operations, the app team and the website team each get their own email", subj.filter(s => /onboarding/i.test(s)).join(" | ").slice(0, 300));
+  ok(["App team", "Website team"].every(n => subj.some(s => s.startsWith("NEW ONBOARDING DETAILS-ARN-123456 | ") && s.includes(n))) && !subj.some(s => /\| Operations/.test(s)), "the app team and the website team get their email at once; operations does not yet", subj.filter(s => /onboarding/i.test(s)).join(" | ").slice(0, 300));
   const web = sent.find(x => /Website team/.test(x.subject || "")), app = sent.find(x => /App team/.test(x.subject || ""));
   ok(web && /samplewealth\.test/.test(web.html) && !/bse-secret/.test(web.html) && /\/otu\/opp1abcdefgh\.web\./.test(web.html) && (web.emailCc || []).includes("rm1@wylth.com"), "the website team's email has the website requirements and its own update link, RM in copy, no passwords");
   ok(app && /Sample Wealth/.test(app.html) && !/samplewealth\.test/.test(app.html), "the app team's email has only the app requirements");
-  ok(upserts.some(x => /^wylth\.operations@/i.test(x.email)) && upserts.some(x => /^application\.support@/i.test(x.email)), "ops mail goes to the operations mailbox and app mail to the application support mailbox");
+  ok(upserts.some(x => /^mobile\.app@wylth\.com$/i.test(x.email)) && (app.emailCc || []).some(c => /^aditya@/i.test(c)), "app mail goes to mobile.app@wylth.com with Aditya, Ankita and Nikhil in copy");
   ok(web && web.attachments && web.attachments.length === 2 && web.attachments.includes(LOGO_URL) && /Logo:/.test(web.html), "the website team gets an Excel of the website details and the logo file", JSON.stringify(web && web.attachments));
   { const wx = web.attachments.find(u => u !== LOGO_URL), fx2 = await worker.fetch(new Request(wx), env, { waitUntil() {} }), xs2 = Buffer.from(await fx2.arrayBuffer()).toString("latin1");
-    ok(fx2.status === 200 && xs2.includes("Current website") && xs2.includes("www.oldsite.test") && xs2.includes("Services offered / products offered") && xs2.includes(LOGO_URL), "the website Excel has current website, services / products offered and the logo link");
-    const lf = await worker.fetch(new Request(LOGO_URL), env, { waitUntil() {} });
-    ok(lf.headers.get("content-type") === "image/png", "the logo downloads as an image", lf.headers.get("content-type")); }
-  const ops = sent.find(x => /Operations/.test(x.subject || ""));
-  ok(ops && ops.attachments && ops.attachments.length === 1, "operations gets the full Excel for due diligence");
+    ok(fx2.status === 200 && xs2.includes("Current website") && xs2.includes("www.oldsite.test") && xs2.includes("Services offered / products offered") && xs2.includes(LOGO_URL), "the website Excel has current website, services / products offered and the logo link"); }
   const csm = sent.filter(x => /^NEW ONBOARDING DETAILS-ARN-123456$/.test(x.subject || "")).pop();
   ok(csm && /\/otu\/opp1abcdefgh\.cs\./.test(csm.html) && (csm.emailCc || []).length >= 5, "customer success's email has its update link, Ashutosh and Chitra in copy", JSON.stringify(csm && csm.emailCc));
-  const link = web.html.match(/https:\/\/[^"]+\/otu\/[^"]+/)[0].replace(/&amp;/g, "&");
-  let g2 = await worker.fetch(new Request(link), env, { waitUntil() {} });
-  const page = await g2.text();
+  const go = (link, body) => worker.fetch(new Request(link, body ? { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body } : undefined), env, { waitUntil() {} });
+  const linkOf = (m, tm) => m.html.match(new RegExp("https://[^\"]+/otu/[^\"]+\\." + tm + "\\.[^\"]+"))[0].replace(/&amp;/g, "&");
+  const webLink = linkOf(web, "web"), csLink = linkOf(csm, "cs");
+  let g2 = await go(webLink); const page = await g2.text();
   ok(g2.status === 200 && /Website team/.test(page) && /Save update/.test(page) && !/bse-secret/.test(page), "the update link opens a status page for that team");
-  const bad2 = await worker.fetch(new Request(link.replace(".web.", ".app.")), env, { waitUntil() {} });
-  ok(bad2.status === 404, "a link can't be reused for another team");
+  ok((await go(webLink.replace(".web.", ".app."))).status === 404, "a link can't be reused for another team");
   const n0 = sent.length;
-  g2 = await worker.fetch(new Request(link, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "by=Web+Person&s=Welcome+call+done&note=Domain+checked" }), env, { waitUntil() {} });
-  const ot2 = JSON.parse(kv.get("ot:opp1abcdefgh"));
+  g2 = await go(webLink, "by=Web+Person&s=Welcome+call+done&note=Domain+checked");
+  let ot2 = JSON.parse(kv.get("ot:opp1abcdefgh"));
   const upd = sent.slice(n0).find(x => /Onboarding update/.test(x.subject || ""));
-  ok(g2.status === 200 && ot2.teams.web.s === "Welcome call done" && ot2.stage === "In progress" && upd && /Domain checked/.test(upd.html) && JSON.parse(kv.get("notif:u-rm1") || "[]").some(n => /Website team marked Welcome call done/.test(n.text)), "a team update is saved, emailed to the RM and the sales head, and shown as a panel notice", (upd && upd.subject) || "");
+  ok(g2.status === 200 && ot2.teams.web.s === "Welcome call done" && ot2.stage === "With customer success" && upd && /Domain checked/.test(upd.html) && JSON.parse(kv.get("notif:u-rm1") || "[]").some(n => /Website team marked Welcome call done/.test(n.text)), "a team update is saved, emailed to the RM and the sales head, and shown as a panel notice", (upd && upd.subject) || "");
   r = await act(tokR, { action: "otlist" });
-  ok(r.status === 200 && r.body.items.length === 1 && r.body.items[0].teams.web.s === "Welcome call done" && !r.body.items[0].file, "the RM sees the client in the Onboarding tracker (without the Excel link)", JSON.stringify(r.body).slice(0, 160));
-  r = await act(tokR, { action: "otupd", id: "opp1abcdefgh", team: "ops", s: "Done" });
+  ok(r.status === 200 && r.body.items.length === 1 && r.body.items[0].teams.web.s === "Welcome call done" && r.body.items[0].teams.srm.wait && !r.body.items[0].file && !r.body.big, "the RM sees the client in the Onboarding tracker (without the Excel link)", JSON.stringify(r.body).slice(0, 160));
+  r = await act(tokR, { action: "otupd", id: "opp1abcdefgh", team: "cs", s: "Desk created - onboarding done" });
   ok(r.status === 403, "an RM can't change a team's status");
   r = await act(tokR, { action: "otupd", id: "opp1abcdefgh", team: "sales", note: "Client travelling till Monday" });
   ok(r.status === 200 && r.body.item.log[0].text === "Client travelling till Monday", "an RM can add a note for everyone");
-  { // reminders every 2 hours, and an overdue mail after 2 working days
+  r = await act(tokA, { action: "otupd", id: "opp1abcdefgh", team: "ops", s: "QC done" });
+  ok(r.status === 400 && /opens when/.test(r.body.error || ""), "a later step can't be updated before its turn", JSON.stringify(r.body));
+  { // reminders every 2 hours go only to the steps that are open, and an overdue mail after 2 working days
     const o = JSON.parse(kv.get("ot:opp1abcdefgh")); const old = new Date(Date.now() - 5 * 864e5).toISOString();
-    o.at = old; for (const k of Object.keys(o.teams)) { o.teams[k].at = new Date(Date.now() - 3 * 36e5).toISOString(); delete o.teams[k].rem; }
+    o.at = old; for (const k of Object.keys(o.teams)) { if (!o.teams[k].wait) o.teams[k].at = new Date(Date.now() - 3 * 36e5).toISOString(); delete o.teams[k].rem; }
     o.teams.app.s = "Pending with client"; kv.set("ot:opp1abcdefgh", JSON.stringify(o));
     const n1 = sent.length; let rr = await act(tokA, { action: "otremind" });
     const rem = sent.slice(n1).filter(x => /^REMINDER: NEW ONBOARDING DETAILS-ARN-123456 \| /.test(x.subject || "")), ovd = sent.slice(n1).filter(x => /^OVERDUE: /.test(x.subject || ""));
-    ok(rr.status === 200 && rem.length === 4 && rem.some(x => /Operations/.test(x.subject) && /Update status/.test(x.html)) && ovd.length === 1, "each team still open gets a reminder with its update link, and the sales head gets one overdue mail after 2 working days", JSON.stringify(rr.body) + " " + rem.map(x => x.subject).join(" | "));
-    const appRem = rem.find(x => /App team/.test(x.subject));
-    ok(appRem && /waiting on the partner/.test(appRem.html), "when a team is pending with the client, the reminder asks the RM to chase the client");
+    ok(rr.status === 200 && rem.length === 3 && rem.some(x => /Customer success/.test(x.subject) && /Update status/.test(x.html)) && !rem.some(x => /Operations|Service RM|App support/.test(x.subject)) && ovd.length === 1, "open steps get a reminder with their update link, waiting steps don't, and the sales head gets one overdue mail", JSON.stringify(rr.body) + " " + rem.map(x => x.subject).join(" | "));
+    ok(rem.find(x => /App team/.test(x.subject)) && /waiting on the partner/.test(rem.find(x => /App team/.test(x.subject)).html), "when a team is pending with the client, the reminder asks the RM to chase the client");
     rr = await act(tokA, { action: "otremind" });
     ok(rr.body.sent === 0 && rr.body.escalated === 0, "no second reminder within 2 hours, and the overdue mail goes once a day", JSON.stringify(rr.body)); }
-  for (const k of ["cs", "ops", "app", "web"]) r = await act(tokA, { action: "otupd", id: "opp1abcdefgh", team: k, s: k === "web" ? "Website done and handed over to client" : k === "ops" ? "Data updated in system" : "Done", note: k + " done" });
+  // Customer success marks the desk created -> service RMs assigned and emailed
+  let pg = await (await go(csLink)).text();
+  ok(/Investor portal link/.test(pg) && /value="Arn123456"/.test(pg), "customer success's page asks for the investor portal link and pre-fills the partner user ID");
+  pg = await (await go(csLink, "by=Ashutosh&s=Desk+created+-+onboarding+done&note=Desk+ready")).text();
+  ot2 = JSON.parse(kv.get("ot:opp1abcdefgh"));
+  ok(/investor portal link/i.test(pg) && /class="err"/.test(pg) && ot2.teams.cs.s !== "Desk created - onboarding done" && ot2.teams.srm.wait, "the desk can't be marked created without the investor portal link");
+  const n2 = sent.length;
+  pg = await (await go(csLink, "by=Ashutosh&s=Desk+created+-+onboarding+done&note=Desk+ready&ipl=samplepartner.wylth.com&puid=Arn123456")).text();
+  ot2 = JSON.parse(kv.get("ot:opp1abcdefgh"));
+  const srmMail = sent.slice(n2).find(x => /\| Service RM$/.test(x.subject || ""));
+  ok(ot2.teams.cs.s === "Desk created - onboarding done" && !ot2.teams.srm.wait && ot2.srm && ot2.srm.p.k === "Deepali" && ot2.srm.s.k === "Dipa" && ot2.srm.e.k === "Ankita" && ot2.welcome.ipl === "https://samplepartner.wylth.com" && ot2.stage === "With service RM", "desk created: primary, secondary (fixed pair) and engagement RM are picked and the step opens", JSON.stringify(ot2.srm && [ot2.srm.p.k, ot2.srm.s.k, ot2.srm.e && ot2.srm.e.k, ot2.welcome, ot2.stage]));
+  ok(srmMail && upserts.some(x => x.email === "deepali@wylth.com") && (srmMail.emailCc || []).includes("dipa@wylth.com") && (srmMail.emailCc || []).includes("ankitas@wylth.com") && (srmMail.emailCc || []).includes("rm1@wylth.com") && srmMail.attachments && srmMail.attachments.length === 1 && /Row for the SRM Master File/.test(srmMail.html) && /\/otu\/opp1abcdefgh\.srm\./.test(srmMail.html) && /Sample Partner_123456 - Wylth_PR/.test(srmMail.html), "the primary service RM gets the details, the Excel, the SRM Master File row and an update link; secondary, engagement RM and sales RM in copy", JSON.stringify(srmMail && srmMail.emailCc));
+  // Service RM hand-over -> app support (Abhijit) and operations
+  r = await act(tokA, { action: "otupd", id: "opp1abcdefgh", team: "srm", s: "Hand-over done", wag: " " });
+  ok(r.status === 400 && /WhatsApp group/.test(r.body.error || ""), "the hand-over can't be marked done without the WhatsApp group name", JSON.stringify(r.body));
+  const srmLink = linkOf(srmMail, "srm"), n3 = sent.length;
+  pg = await (await go(srmLink)).text();
+  ok(/WhatsApp group name/.test(pg) && /Sample Partner_123456 - Wylth_PR/.test(pg), "the service RM's page pre-fills the WhatsApp group name");
+  await go(srmLink, "by=Deepali&s=Hand-over+done&wag=Sample+Partner_123456+-+Wylth_PR&note=Welcome+call+and+group+done");
+  ot2 = JSON.parse(kv.get("ot:opp1abcdefgh"));
+  const opsM = sent.slice(n3).find(x => /\| Operations$/.test(x.subject || "")), asM = sent.slice(n3).find(x => /\| App support$/.test(x.subject || ""));
+  ok(ot2.teams.srm.s === "Hand-over done" && !ot2.teams.asup.wait && !ot2.teams.ops.wait && ot2.stage === "With app support and ops", "hand-over done opens app support and operations", ot2.stage);
+  ok(opsM && opsM.attachments && opsM.attachments.length === 1 && /QC done/.test(opsM.html) && asM && upserts.some(x => x.email === "abhijit@wylth.com") && upserts.some(x => /^wylth\.operations@/i.test(x.email)), "operations gets the full Excel and app support (Abhijit) gets its part");
+  // Operations QC done -> welcome mail to the partner
+  const n4 = sent.length;
+  r = await act(tokA, { action: "otupd", id: "opp1abcdefgh", team: "ops", s: "QC done", note: "Data uploaded and checked" });
+  ot2 = JSON.parse(kv.get("ot:opp1abcdefgh"));
+  const wm = sent.slice(n4).find(x => /^Welcome to Wylth \| ARN-123456/.test(x.subject || ""));
+  ok(r.status === 200 && wm && wm.emailFrom === "ankitas@wylth.com" && wm.contactId && /Arn123456/.test(wm.html) && /https:\/\/samplepartner\.wylth\.com/.test(wm.html) && /Deepali Shedge/.test(wm.html) && /Dipa Swami/.test(wm.html) && /Ankita Sawant - 9925299584/.test(wm.html) && /Sample Partner_123456 - Wylth_PR/.test(wm.html) && /crm\.wylth\.com/.test(wm.html) && ["deepali@wylth.com", "dipa@wylth.com", "rm1@wylth.com"].every(c => (wm.emailCc || []).includes(c)) && ot2.welcome.sent, "QC done sends the welcome mail from Ankita's mailbox with logins, service team and WhatsApp group; service RMs and sales RM in copy", JSON.stringify(wm && { from: wm.emailFrom, cc: wm.emailCc, s: wm.subject }));
+  ok(!/attached Welcome Deck/.test(wm.html) && !(wm.attachments || []).length, "with no Welcome Deck uploaded, the mail doesn't mention an attachment");
+  r = await act(tokR, { action: "otdeck", name: "deck.pdf", data: "data:application/pdf;base64," + Buffer.from("%PDF-1.4 deck").toString("base64") });
+  ok(r.status === 403, "only an admin can upload the Welcome Deck");
+  r = await act(tokA, { action: "otdeck", name: "Wylth Welcome Deck.pdf", data: "data:application/pdf;base64," + Buffer.from("%PDF-1.4 deck").toString("base64") });
+  ok(r.status === 200 && r.body.deck && r.body.deck.name === "Wylth Welcome Deck.pdf", "the admin uploads the standard Welcome Deck");
+  const n5 = sent.length;
+  r = await act(tokA, { action: "otwelcome", id: "opp1abcdefgh", preview: true });
+  ok(r.status === 200 && /attached Welcome Deck/.test(r.body.preview.html) && r.body.preview.from === "ankitas@wylth.com" && sent.length === n5, "preview shows the welcome mail with the deck, without sending");
+  r = await act(tokA, { action: "otwelcome", id: "opp1abcdefgh" });
+  const wm2 = sent.slice(n5).find(x => /^Welcome to Wylth/.test(x.subject || ""));
+  ok(r.status === 200 && wm2 && (wm2.attachments || []).length === 1 && r.body.item.welcome.n === 2, "the admin can send the welcome mail again, now with the deck attached");
+  for (const k of ["asup", "app", "web"]) r = await act(tokA, { action: "otupd", id: "opp1abcdefgh", team: k, s: k === "web" ? "Website done and handed over to client" : "Done", note: k + " done" });
   const fin = sent.filter(x => /Onboarding complete/.test(x.subject || ""));
-  ok(r.status === 200 && r.body.item.stage === "Live" && fin.length === 1, "when every team is done the client shows as Live and everyone gets one 'complete' email", r.body.item && r.body.item.stage); }
+  ok(r.status === 200 && r.body.item.stage === "Live" && fin.length === 1, "when every step is done the client shows as Live and everyone gets one 'complete' email", r.body.item && r.body.item.stage);
+  // Allocation by share: many desks created -> primaries follow the SRM Master File shares; secondary is the fixed pair
+  const base = JSON.parse(kv.get("ot:opp1abcdefgh")), ix = JSON.parse(kv.get("ot:index"));
+  for (let i = 0; i < 65; i++) { const id = "oppalloc" + String(i).padStart(4, "0"), c = JSON.parse(JSON.stringify(base)); c.id = id; delete c.srm; c.welcome = {}; c.teams = { cs: { s: "Not started", on: c.at }, srm: { s: "Waiting", wait: true }, asup: { s: "Waiting", wait: true }, ops: { s: "Waiting", wait: true } }; kv.set("ot:" + id, JSON.stringify(c)); ix.push(id); }
+  kv.set("ot:index", JSON.stringify(ix));
+  for (let i = 0; i < 65; i++) await act(tokA, { action: "otupd", id: "oppalloc" + String(i).padStart(4, "0"), team: "cs", s: "Desk created - onboarding done", ipl: "https://x.wylth.com" });
+  const cnt = JSON.parse(kv.get("ot:srmcnt")), all = ix.filter(id => id.startsWith("oppalloc")).map(id => JSON.parse(kv.get("ot:" + id)).srm), tot = 66;
+  const want = { Deepali: 15.15, Dipa: 15.15, Koyal: 15.15, Pooja: 15.15, Priyanka: 15.15, Siddhant: 12.12, Sujit: 12.12 };
+  ok(Object.keys(want).every(k => Math.abs(cnt[k] - want[k] / 99.99 * tot) <= 1), "66 clients split by the Excel shares (15.15% x 5, 12.12% for Siddhant and Sujit)", JSON.stringify(cnt));
+  const pairOk = all.every(m => ({ Deepali: "Dipa", Dipa: "Deepali", Koyal: "Siddhant", Pooja: "Priyanka", Priyanka: "Pooja", Siddhant: "Koyal", Sujit: "Farha" })[m.p.k] === m.s.k);
+  const eng = all.map(m => m.e.k);
+  ok(pairOk && eng.slice(0, 3).join() === "Riya,Sushila,Ankita" && eng.filter(x => x === "Ankita").length === 21, "the secondary is always the fixed partner, engagement RMs take turns", eng.slice(0, 6).join());
+  r = await act(tokA, { action: "otsrm", id: "oppalloc0000", p: "Pooja" });
+  ok(r.status === 200 && r.body.item.srm.p.k === "Pooja" && r.body.item.srm.s.k === "Priyanka" && r.body.mailed && r.body.item.srm.by === "admin", "the admin can change the service RM; the new one is emailed");
+  r = await act(tokR, { action: "otsrmcfg", pairs: [], eng: [], dir: {} });
+  ok(r.status === 403, "only an admin can change the allocation");
+  r = await act(tokA, { action: "otsrmcfg", pairs: [["Deepali", "Dipa", 50], ["Dipa", "Deepali", 50]], eng: ["Riya"], dir: { Deepali: ["Deepali Shedge", "deepali@wylth.com", "9800000001"], Dipa: ["Dipa Swami", "dipa@gmail.com", ""], Riya: ["Riya Pandey", "riya@wylth.com", ""] } });
+  ok(r.status === 400 && /wylth\.com/.test(r.body.error || ""), "allocation emails must be @wylth.com");
+  r = await act(tokA, { action: "otsrmcfg", pairs: [["Deepali", "Dipa", 50], ["Dipa", "Deepali", 50]], eng: ["Riya"], dir: { Deepali: ["Deepali Shedge", "deepali@wylth.com", "9800000001"], Dipa: ["Dipa Swami", "dipa@wylth.com", ""], Riya: ["Riya Pandey", "riya@wylth.com", ""] }, viewers: ["amit@wylth.com", "rm1@wylth.com"] });
+  ok(r.status === 200 && r.body.srmCfg.pairs.length === 2 && r.body.viewers.includes("rm1@wylth.com"), "the admin saves a new allocation and the view-access list");
+  r = await act(tokR, { action: "otlist" });
+  ok(r.status === 200 && r.body.big && r.body.items.length === 66 && !r.body.adm, "someone on the view-access list (e.g. Amit, Rishabh) sees every client, read-only", r.body.items && r.body.items.length + ""); }
 
 // ---- Employee profiles
 const rows = [{ name: "RM One", mail: "rm1@wylth.com", pos: "Sales Manager", joined: "2024-04-01", imei1: "111" }, { name: "Other Person", mail: "other@wylth.com", imei1: "222" }];
