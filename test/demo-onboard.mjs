@@ -101,17 +101,32 @@ ok(/U00000MH2020PTC000000/.test(html) && /Private Limited Company","entityName/.
 r = await act(tokR, { action: "onblink", id: "opp1abcdefgh" });
 ok(r.body.draft && r.body.draft.at && !r.body.sub, "the RM sees that the client has started the form", JSON.stringify(r.body.draft));
 const LOGO_URL = (await (await post({ upload: 1, name: "logo.png", type: "image/png", data: "data:image/png;base64," + Buffer.from("PNGDATA").toString("base64") })).json()).url;
-const full = { kind: "arn", nEnt: "1", clientType: "New client", paidFor: "Platform, App", amount: "50000", balance: "10000", discount: "999", partnerType: "Distributor", partnerCat: "Private Limited Company", entityName: "Sample Advisors Pvt Ltd", arnName: "Sample Advisors", pan: "abcde1234f", doi: "2020-04-01", regNo: "U00000MH2020PTC000000", authName: "Sample Director", authDesig: "Director", authPan: "ABCDE1234G", nationality: "Indian", mobile: "9800000001", email: "partner@client.test", address: "1 Test Road, Pune", arnCode: "ARN-123456", arnValidity: "2028-08-22", sif: "No", pms: "Yes", aprn: "APRN00001", aprnValidity: "2027-01-01", aif: "No", platYN: "Yes", plats: "BSE, NSE", platDefault: "NSE", bseMember: "1234", bseUser: "bseuser", bsePass: "bse-secret", nseUser: "nseapi", nseMember: "1032333", nseKeyMember: "km-secret", nseSecret: "nse-secret", kfinPass: "kfin-secret", fnQ1: "Pune", invName: "Sample Advisors Pvt Ltd", invAddress: "1 Test Road, Pune", prodApp: "Yes", prodWeb: "Yes", appName: "Sample Wealth", appPlay: "No", appApple: "No", webHasDomain: "Yes", webDomain: "samplewealth.test", webBizName: "Sample Wealth", webPages: "Home, About us", webCurrent: "www.oldsite.test", webServices: "Mutual funds", logo: LOGO_URL, evil: "x" };
+const full = { kind: "arn", nEnt: "1", clientType: "New client", paidFor: "Platform, App", amount: "50000", balance: "10000", discount: "999", partnerType: "Distributor", partnerCat: "Private Limited Company", entityName: "Sample Advisors Pvt Ltd", arnName: "Sample Advisors", pan: "abcce1234f", doi: "2020-04-01", regNo: "U00000MH2020PTC000000", authName: "Sample Director", authDesig: "Director", authPan: "ABCDE1234G", nationality: "Indian", mobile: "9800000001", email: "partner@client.test", address: "1 Test Road, Pune 411001", arnCode: "ARN-123456", arnValidity: "2028-08-22", sif: "No", pms: "Yes", aprn: "APRN00001", aprnValidity: "2027-01-01", aif: "No", platYN: "Yes", plats: "BSE, NSE", platDefault: "NSE", bseMember: "1234", bseUser: "bseuser", bsePass: "bse-secret", nseUser: "nseapi", nseMember: "1032333", nseKeyMember: "km-secret", nseSecret: "nse-secret", kfinPass: "kfin-secret", fnQ1: "Pune", invName: "Sample Advisors Pvt Ltd", invAddress: "1 Test Road, Pune 411001", invPan: "ABCCE1234F", euinName: "Sample Director", euinCode: "e123456", portalUrl: "samplewealth", kfinUser: "kuser", camsEmail: "cams@client.test", fnUser: "fnuser", fnPass: "fn-secret", fnQ2: "Nokia", fnQ3: "Hero", fnQ4: "Blue", fnQ5: "Titan", fnQ6: "SBI", fnQ7: "Tom", fnQ8: "May", authMobile: "9800000002", authEmail: "director@client.test", partners: "Sample Director", appColours: "Teal", appContact: "Sample 9800000003", webColours: "Teal", webAbout: "About us text", webContact: "1 Test Road, Pune 411001", prodApp: "Yes", prodWeb: "Yes", appName: "Sample Wealth", appPlay: "No", appApple: "No", webHasDomain: "Yes", webDomain: "samplewealth.test", webBizName: "Sample Wealth", webPages: "Home, About us", webCurrent: "www.oldsite.test", webServices: "Mutual funds", logo: LOGO_URL, evil: "x" };
 g = await post({ data: Object.assign({}, full, { regNo: "", bsePass: "" }) });
 ok(g.status === 400 && /Registration number/.test((await g.json()).error) , "fields that depend on the category or platform are required when they apply (CIN for a company, BSE password)", g.status + "");
 g = await post({ data: Object.assign({}, full, { partnerCat: "Individual", dob: "", regNo: "", authName: "" }) });
 ok(g.status === 400 && /Date of birth/.test((await g.json()).error), "an individual must give a date of birth instead", g.status + "");
+for (const [patch, re, msg] of [
+  [{ doi: "0083-05-01" }, /4-digit year/, "a 2-digit year (83 instead of 1983) is refused"],
+  [{ mobile: "980000000" }, /10-digit mobile/, "a 9-digit mobile number is refused"],
+  [{ entityName: "MFD Anil Sharma Nerul" }, /MFD/, "a name starting with MFD is refused"],
+  [{ arnName: "114971" }, /not a number/, "an ARN name that is just the ARN number is refused"],
+  [{ pan: "ABCPE1234F" }, /does not match the partner category/, "a PAN whose 4th letter does not fit the category is refused"],
+  [{ euinCode: "123456" }, /E followed by 6 digits/, "an EUIN without the E is refused"],
+  [{ arnValidity: "2020-01-01" }, /expired/, "an expired ARN validity is refused"],
+  [{ address: "Pune" }, /full address/, "an address without PIN is refused"],
+  [{ camsEmail: "not-an-email" }, /valid email/, "a bad CAMS email is refused"],
+  [{ portalUrl: "my portal!" }, /one word/, "a bad portal URL is refused"]]) {
+  const gg = await post({ data: Object.assign({}, full, patch) }), jj = await gg.json();
+  ok(gg.status === 400 && re.test(jj.error || ""), msg, jj.error);
+}
+ok(/var ObChk=function ObChk/.test(html) || /var ObChk=/.test(html), "the same checks run in the browser while the client fills the form");
 const ns = sent.length;
 g = await post({ data: full });
 const rec = JSON.parse(kv.get("onb:opp1abcdefgh") || "{}");
-ok(g.status === 200 && rec.data && rec.data.amount === "50000" && rec.data.pan === "ABCDE1234F" && !("discount" in rec.data) && !("evil" in rec.data) && rec.fid === fidM[0] && !kv.has("onbd:opp1abcdefgh"), "the submission is saved with its Form ID, keeping only the form's own fields (no discount), and the draft is cleared", g.status + " " + JSON.stringify(rec.data || {}).slice(0, 160));
+ok(g.status === 200 && rec.data && rec.data.amount === "50000" && rec.data.pan === "ABCCE1234F" && rec.data.partnerType === "Distributor" && rec.data.euinCode === "E123456" && !("discount" in rec.data) && !("evil" in rec.data) && rec.fid === fidM[0] && !kv.has("onbd:opp1abcdefgh"), "the submission is saved with its Form ID, keeping only the form's own fields (no discount), and the draft is cleared", g.status + " " + JSON.stringify(rec.data || {}).slice(0, 160));
 const cs = sent.slice(ns).find(x => x.contactId === "c-int");
-ok(cs && (cs.emailCc || []).includes("rm1@wylth.com") && (cs.emailCc || []).length >= 3 && cs.attachments && /\/xf\/[0-9a-f]{40}\//.test(cs.attachments[0]) && upserts.some(x => /^customer\.success@/i.test(x.email)) && cs.subject.includes(fidM[0]), "customer success gets the Excel file with the Form ID, the RM and the sales head in copy", JSON.stringify(cs || {}).slice(0, 260));
+ok(cs && (cs.emailCc || []).includes("rm1@wylth.com") && (cs.emailCc || []).length >= 3 && cs.attachments && /\/xf\/[0-9a-f]{40}\//.test(cs.attachments[0]) && upserts.some(x => /^customer\.success@/i.test(x.email)) && cs.subject === "NEW ONBOARDING DETAILS-ARN-123456" && cs.html.includes(fidM[0]), "customer success gets the Excel file with the Form ID, the RM and the sales head in copy", JSON.stringify(cs || {}).slice(0, 260));
 ok(cs && !/bse-secret|nse-secret/.test(cs.html), "passwords are only in the Excel file, not in the email text");
 const fx = await worker.fetch(new Request(cs.attachments[0]), env, { waitUntil() {} }), bytes = new Uint8Array(await fx.arrayBuffer());
 if (process.env.XLSX_OUT) (await import("node:fs")).writeFileSync(process.env.XLSX_OUT, bytes);
@@ -141,7 +156,7 @@ ok(!/bse-secret/.test(html) && /Leave blank to keep it/.test(html), "opening the
 { const ot = JSON.parse(kv.get("ot:opp1abcdefgh") || "null");
   ok(ot && ["cs", "ops", "app", "web"].every(k => ot.teams[k] && ot.teams[k].s === "Not started") && ot.app && ot.web && JSON.parse(kv.get("ot:index")).includes("opp1abcdefgh"), "submitting the form opens a tracker with customer success, operations, app and website", JSON.stringify(ot && ot.teams));
   const subj = sent.map(x => x.subject || "");
-  ok(["Operations", "App team", "Website team"].every(n => subj.some(s => s.includes("onboarding: ") && s.includes(n))), "operations, the app team and the website team each get their own email", subj.filter(s => /onboarding/i.test(s)).join(" | ").slice(0, 300));
+  ok(["Operations", "App team", "Website team"].every(n => subj.some(s => s.startsWith("NEW ONBOARDING DETAILS-ARN-123456 | ") && s.includes(n))), "operations, the app team and the website team each get their own email", subj.filter(s => /onboarding/i.test(s)).join(" | ").slice(0, 300));
   const web = sent.find(x => /Website team/.test(x.subject || "")), app = sent.find(x => /App team/.test(x.subject || ""));
   ok(web && /samplewealth\.test/.test(web.html) && !/bse-secret/.test(web.html) && /\/otu\/opp1abcdefgh\.web\./.test(web.html) && (web.emailCc || []).includes("rm1@wylth.com"), "the website team's email has the website requirements and its own update link, RM in copy, no passwords");
   ok(app && /Sample Wealth/.test(app.html) && !/samplewealth\.test/.test(app.html), "the app team's email has only the app requirements");
@@ -153,7 +168,7 @@ ok(!/bse-secret/.test(html) && /Leave blank to keep it/.test(html), "opening the
     ok(lf.headers.get("content-type") === "image/png", "the logo downloads as an image", lf.headers.get("content-type")); }
   const ops = sent.find(x => /Operations/.test(x.subject || ""));
   ok(ops && ops.attachments && ops.attachments.length === 1, "operations gets the full Excel for due diligence");
-  const csm = sent.filter(x => /^Onboarding form WYL-ONB/.test(x.subject || "")).pop();
+  const csm = sent.filter(x => /^NEW ONBOARDING DETAILS-ARN-123456$/.test(x.subject || "")).pop();
   ok(csm && /\/otu\/opp1abcdefgh\.cs\./.test(csm.html) && (csm.emailCc || []).length >= 5, "customer success's email has its update link, Ashutosh and Chitra in copy", JSON.stringify(csm && csm.emailCc));
   const link = web.html.match(/https:\/\/[^"]+\/otu\/[^"]+/)[0].replace(/&amp;/g, "&");
   let g2 = await worker.fetch(new Request(link), env, { waitUntil() {} });
@@ -172,7 +187,18 @@ ok(!/bse-secret/.test(html) && /Leave blank to keep it/.test(html), "opening the
   ok(r.status === 403, "an RM can't change a team's status");
   r = await act(tokR, { action: "otupd", id: "opp1abcdefgh", team: "sales", note: "Client travelling till Monday" });
   ok(r.status === 200 && r.body.item.log[0].text === "Client travelling till Monday", "an RM can add a note for everyone");
-  for (const k of ["cs", "ops", "app", "web"]) r = await act(tokA, { action: "otupd", id: "opp1abcdefgh", team: k, s: k === "web" ? "Website done and handed over to client" : "Done", note: k + " done" });
+  { // reminders every 2 hours, and an overdue mail after 2 working days
+    const o = JSON.parse(kv.get("ot:opp1abcdefgh")); const old = new Date(Date.now() - 5 * 864e5).toISOString();
+    o.at = old; for (const k of Object.keys(o.teams)) { o.teams[k].at = new Date(Date.now() - 3 * 36e5).toISOString(); delete o.teams[k].rem; }
+    o.teams.app.s = "Pending with client"; kv.set("ot:opp1abcdefgh", JSON.stringify(o));
+    const n1 = sent.length; let rr = await act(tokA, { action: "otremind" });
+    const rem = sent.slice(n1).filter(x => /^REMINDER: NEW ONBOARDING DETAILS-ARN-123456 \| /.test(x.subject || "")), ovd = sent.slice(n1).filter(x => /^OVERDUE: /.test(x.subject || ""));
+    ok(rr.status === 200 && rem.length === 4 && rem.some(x => /Operations/.test(x.subject) && /Update status/.test(x.html)) && ovd.length === 1, "each team still open gets a reminder with its update link, and the sales head gets one overdue mail after 2 working days", JSON.stringify(rr.body) + " " + rem.map(x => x.subject).join(" | "));
+    const appRem = rem.find(x => /App team/.test(x.subject));
+    ok(appRem && /waiting on the partner/.test(appRem.html), "when a team is pending with the client, the reminder asks the RM to chase the client");
+    rr = await act(tokA, { action: "otremind" });
+    ok(rr.body.sent === 0 && rr.body.escalated === 0, "no second reminder within 2 hours, and the overdue mail goes once a day", JSON.stringify(rr.body)); }
+  for (const k of ["cs", "ops", "app", "web"]) r = await act(tokA, { action: "otupd", id: "opp1abcdefgh", team: k, s: k === "web" ? "Website done and handed over to client" : k === "ops" ? "Data updated in system" : "Done", note: k + " done" });
   const fin = sent.filter(x => /Onboarding complete/.test(x.subject || ""));
   ok(r.status === 200 && r.body.item.stage === "Live" && fin.length === 1, "when every team is done the client shows as Live and everyone gets one 'complete' email", r.body.item && r.body.item.stage); }
 
