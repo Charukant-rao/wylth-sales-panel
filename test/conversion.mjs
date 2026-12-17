@@ -35,6 +35,8 @@ const call = async (role, path, method = "GET", body, token = "s") => {
 assert.equal((await call("admin", "/api/conversion", "GET", null, "")).status, 401);
 assert.equal((await call("none", "/api/conversion")).status, 401);
 for (const role of ["rm", "lead"]) assert.equal((await call(role, "/api/conversion")).status, 403, role + " cannot open it");
+const acting = await conversionRoute(env, new URL("http://x/api/conversion/access"), "GET", { "x-panel-session": "s" }, null, async () => Response.json({ me: { role: "lead", alsoHead: true }, leads: [], pipelines: [{ name: "Wylth Sales Pipeline" }] }));
+assert.equal(acting.status, 200, "a lead who is also head can open it");
 const d = (await call("head", "/api/conversion")).data;
 assert.equal(d.canEditSpend, false);
 assert.deepEqual(d.sold, { "2026-11": 2 });

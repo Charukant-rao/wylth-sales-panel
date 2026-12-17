@@ -28,7 +28,7 @@ async function access(panelFetch, token) {
   const first = await panelSnap(panelFetch, token, 0);
   if (!first.me || !Array.isArray(first.leads)) throw new HttpError(503, "The panel is still loading leads. Try again in a few minutes.");
   const sales = (first.pipelines || []).some(p => /^wylth sales pipeline/i.test(p.name || ""));
-  if (!sales || !["admin", "head"].includes(first.me.role)) throw new HttpError(403, "Lead conversion is open to admins and the sales head only.");
+  if (!sales || !(["admin", "head"].includes(first.me.role) || first.me.alsoHead === true)) throw new HttpError(403, "Lead conversion is open to admins and the sales head only.");
   return first;
 }
 
