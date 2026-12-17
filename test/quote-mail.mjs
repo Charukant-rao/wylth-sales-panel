@@ -27,7 +27,14 @@ const act = async b => { const r = await worker.fetch(new Request("https://p/api
 let pass = 0, fail = 0; const ok = (c, m, x = "") => { c ? pass++ : fail++; console.log((c ? "PASS " : "FAIL ") + m + (x ? "  [" + x + "]" : "")); };
 
 let r = await act({ action: "quote", id: opp.id, items: [{ id: "p1", qty: 1 }], state: "Maharashtra" });
+ok(r.status === 400 && /state/i.test(r.body.error || ""), "GST: a proforma without the buyer's state (Place of Supply) is refused", r.status + " " + JSON.stringify(r.body).slice(0, 160));
+r = await act({ action: "quote", id: opp.id, items: [{ id: "p1", qty: 1 }], meta: { state: "10", addr: "12 Sample Road, Boring Canal Road, Patna" } });
+ok(r.status === 400 && /PIN/.test(r.body.error || ""), "GST: a proforma without a 6-digit PIN code is refused", r.status + " " + JSON.stringify(r.body).slice(0, 160));
+r = await act({ action: "quote", id: opp.id, items: [{ id: "p1", qty: 1 }], meta: { state: "10", addr: "12 Sample Road, Boring Canal Road, Patna", pin: "800001", gstin: "27AAAAA0000A1Z5" } });
+ok(r.status === 400 && /GSTIN/.test(r.body.error || ""), "GST: a GSTIN from another state is refused", r.status + " " + JSON.stringify(r.body).slice(0, 160));
+r = await act({ action: "quote", id: opp.id, items: [{ id: "p1", qty: 1 }], meta: { state: "10", addr: "12 Sample Road, Boring Canal Road, Patna", pin: "800001" } });
 ok(r.status === 200, "a quotation is made", r.status + " " + JSON.stringify(r.body).slice(0, 200));
+ok(r.body.quote && r.body.quote.pin === "800001" && r.body.quote.state === "10" && r.body.quote.no.indexOf("Rev") < 0, "the proforma keeps the PIN and state; the number has no revision suffix", JSON.stringify(r.body.quote && { no: r.body.quote.no, pin: r.body.quote.pin, state: r.body.quote.state }));
 const rev = (r.body.quote && r.body.quote.rev) || r.body.rev || 1;
 const pdf = Buffer.from("%PDF-1.4\n% test proforma\n").toString("base64");
 r = await act({ action: "pdf", id: opp.id, rev, data: pdf, name: "Proforma-test.pdf" });
