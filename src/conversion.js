@@ -1,6 +1,7 @@
 // Lead conversion page inside the Sales Panel: which Web, Meta and Google Ads form leads became Sold clients.
 // Lives beside worker.js and does not change it. Sold data, roles and sign-in all come from the panel's own /api/snap,
-// called with the viewer's session. Only admins and the sales head can open it; only admins can enter ad spend.
+// called with the viewer's session. Only admins and the sales head can open it. Ad spend is entered by admins and by people an admin has added;
+// those people see campaign names and spend only, never leads or sales.
 
 const GHL = "https://services.leadconnectorhq.com";
 const GST = 0.18;
@@ -11,6 +12,7 @@ const SALES_FROM = "2026-11";         // Oct 2026 Sold rows came from the bulk i
 const SKIP_FORMS = new Set(["euIzTNr1VCd7oiXKAH7L"]); // SIF Partner Interest Poll
 const ARN_FIELD = "syixr2a9E3pAZNYrGraK";
 const SPEND_KEY = "convspend";
+const EDITORS_KEY = "convspenders";   // panel user ids who may enter ad spend without being an admin
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const out = (status, o) => ({ status, headers: { "content-type": "application/json", "cache-control": "private, no-store" }, body: Buffer.from(JSON.stringify(o)) });
@@ -23,13 +25,15 @@ async function panelSnap(panelFetch, token, part) {
   if (!r.ok) throw new HttpError(r.status, j.error || "Could not read the panel data.");
   return j;
 }
-async function access(panelFetch, token) {
+async function access(env, panelFetch, token) {
   if (!token) throw new HttpError(401, "Open the panel from the GHL left menu to sign in.");
   const first = await panelSnap(panelFetch, token, 0);
   if (!first.me || !Array.isArray(first.leads)) throw new HttpError(503, "The panel is still loading leads. Try again in a few minutes.");
   const sales = (first.pipelines || []).some(p => /^wylth sales pipeline/i.test(p.name || ""));
-  if (!sales || !(["admin", "head"].includes(first.me.role) || first.me.alsoHead === true)) throw new HttpError(403, "Lead conversion is open to admins and the sales head only.");
-  return first;
+  const full = ["admin", "head"].includes(first.me.role) || first.me.alsoHead === true;
+  const canEditSpend = first.me.role === "admin" || (await readEditors(env)).includes(first.me.id);
+  if (!sales || !(full || canEditSpend)) throw new HttpError(403, "Lead conversion is open to admins and the sales head only.");
+  return { first, full, canEditSpend, admin: first.me.role === "admin" };
 }
 
 // ---------- GHL form leads ----------
@@ -145,7 +149,19 @@ async function markNewOrExisting(env, conversions) {
   }));
 }
 
-// ---------- ad spend (entered by an admin) ----------
+// ---------- ad spend ----------
+async function readEditors(env) { const r = await env.PANEL_KV.get(EDITORS_KEY, "json"); return Array.isArray(r) ? r : []; }
+// what an admin needs to choose who may enter spend
+async function editorInfo(env, users) {
+  return { editors: await readEditors(env), people: users.filter(u => u.active !== false && u.role !== "admin").map(u => ({ id: u.id, name: u.name })) };
+}
+// campaign names to pick from; form leads are only used for their campaign names here
+async function campaignNames(env, spend) {
+  let fromForms = [];
+  try { fromForms = formLeads(await loadSubmissions(env)).filter(l => l.source !== "Web organic").map(l => l.channel); }
+  catch (e) { if (!e.status) throw e; } // spend can still be entered while forms can't be read
+  return [...new Set([...spend.map(x => x.campaign), ...fromForms])];
+}
 async function readSpend(env) { const r = await env.PANEL_KV.get(SPEND_KEY, "json"); return Array.isArray(r) ? r : []; }
 export function cleanSpend(b) {
   const month = String(b.month || ""), platform = String(b.platform || ""), campaign = String(b.campaign || "").trim().slice(0, 120), spend = Number(b.spend || 0);
@@ -160,24 +176,38 @@ export async function conversionRoute(env, u, method, headers, bodyBuf, panelFet
   if (u.pathname === "/conversion.js" && method === "GET") return { status: 200, headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" }, body: Buffer.from(CLIENT_JS) };
   try {
     const token = header(headers, "x-panel-session");
-    const first = await access(panelFetch, token);
-    if (u.pathname === "/api/conversion/access" && method === "GET") return out(200, { ok: true });
+    const { first, full, canEditSpend, admin } = await access(env, panelFetch, token);
+    const json = () => { try { return JSON.parse(bodyBuf.toString("utf8")); } catch { throw new HttpError(400, "Send JSON."); } };
+    if (u.pathname === "/api/conversion/access" && method === "GET") return out(200, { ok: true, full });
+    if (u.pathname === "/api/conversion/spend" && method === "GET") {
+      const spend = await readSpend(env);
+      return out(200, { spend, campaigns: await campaignNames(env, spend), canEditSpend, ...(admin ? await editorInfo(env, first.users || []) : {}) });
+    }
     if (u.pathname === "/api/conversion/spend" && method === "POST") {
-      if (first.me.role !== "admin") throw new HttpError(403, "Only admins can enter ad spend.");
-      let body; try { body = JSON.parse(bodyBuf.toString("utf8")); } catch { throw new HttpError(400, "Send JSON."); }
-      const row = cleanSpend(body);
+      if (!canEditSpend) throw new HttpError(403, "You can't enter ad spend. Ask an admin to add you.");
+      const row = cleanSpend(json());
       const rows = (await readSpend(env)).filter(x => !(x.month === row.month && x.platform === row.platform && x.campaign === row.campaign));
       if (row.spend > 0) rows.push(row);
       await env.PANEL_KV.put(SPEND_KEY, JSON.stringify(rows));
       return out(200, { ok: true, spend: rows });
     }
+    if (u.pathname === "/api/conversion/editors" && method === "POST") {
+      if (!admin) throw new HttpError(403, "Only admins can choose who enters ad spend.");
+      const b = json(), id = String(b.id || "");
+      if (b.allow && !(first.users || []).some(x => x.id === id)) throw new HttpError(400, "Pick a panel user.");
+      const list = (await readEditors(env)).filter(x => x !== id);
+      if (b.allow) list.push(id);
+      await env.PANEL_KV.put(EDITORS_KEY, JSON.stringify(list));
+      return out(200, { ok: true, editors: list });
+    }
+    if (!full) throw new HttpError(403, "You can enter ad spend only.");
     if (u.pathname === "/api/conversion" && method === "GET") {
       const rest = await Promise.all(Array.from({ length: Math.max(0, (Number(first.parts) || 1) - 1) }, (_, i) => panelSnap(panelFetch, token, i + 1)));
       const snapLeads = [first, ...rest].flatMap(p => p.leads || []);
       const stages = new Map((first.pipelines || []).flatMap(p => (p.stages || []).map(s => [s.id, s.name])));
       const data = build(formLeads(await loadSubmissions(env)), snapLeads, first.quotes, first.pays, first.users || [], stages);
       await markNewOrExisting(env, data.conversions);
-      return out(200, { ...data, spend: await readSpend(env), canEditSpend: first.me.role === "admin", sources: SOURCES, at: new Date().toISOString() });
+      return out(200, { ...data, spend: await readSpend(env), canEditSpend, ...(admin ? await editorInfo(env, first.users || []) : {}), sources: SOURCES, at: new Date().toISOString() });
     }
     return out(404, { error: "Not found." });
   } catch (e) {
@@ -190,7 +220,7 @@ export async function conversionRoute(env, u, method, headers, bodyBuf, panelFet
 // Added to the Sales Panel page. It reuses the session the panel already sends, and shows a button to admins and head.
 function clientMain() {
   const realFetch = window.fetch.bind(window);
-  let token = "", checked = "", button = null, overlay = null, data = null, month = "", rmPick = "";
+  let token = "", checked = "", full = false, button = null, overlay = null, data = null, month = "", rmPick = "";
   window.fetch = function (input, init) {
     try {
       const h = new Headers((init && init.headers) || (input && input.headers) || {}).get("x-panel-session");
@@ -205,9 +235,9 @@ function clientMain() {
     return j;
   };
   async function check() {
-    try { await api("/api/conversion/access"); } catch (e) { return; }
+    try { full = (await api("/api/conversion/access")).full; } catch (e) { return; }
     if (button) return;
-    button = el("button", "lc-open", "Lead conversion");
+    button = el("button", "lc-open", full ? "Lead conversion" : "Ad spend");
     button.type = "button";
     button.onclick = open;
     document.body.append(style(), button);
@@ -252,16 +282,45 @@ function clientMain() {
   async function open() {
     if (!overlay) { overlay = el("div", "lc-view"); document.body.append(overlay); }
     overlay.hidden = false; overlay.style.display = "";
-    overlay.replaceChildren(header(), el("p", "lc-muted", "Loading leads and sales…"));
+    overlay.replaceChildren(header(), el("p", "lc-muted", full ? "Loading leads and sales…" : "Loading ad spend…"));
+    if (!full) return openSpend();
     try { data = await api("/api/conversion"); render(); }
-    catch (e) { overlay.replaceChildren(header(), el("p", "", e.message)); }
+    catch (e) { openSpend(e.message); }
+  }
+  // the spend screen: for people who only enter spend, and for admins while the full view can't load
+  async function openSpend(problem) {
+    try { data = await api("/api/conversion/spend"); renderSpend(problem); }
+    catch (e) { overlay.replaceChildren(header(), el("p", "", problem || e.message)); }
+  }
+  function renderSpend(problem) {
+    overlay.replaceChildren(header());
+    if (problem) overlay.append(el("p", "", problem));
+    const list = card("Ad spend entered", "Amounts before GST.");
+    table(list, ["Month", "Platform", "Campaign", "Spend"], data.spend.slice().sort((a, b) => b.month.localeCompare(a.month) || a.campaign.localeCompare(b.campaign)).map(s => [monthName(s.month), s.platform, s.campaign, inr(s.spend)]), [3]);
+    if (data.canEditSpend) list.append(spendForm(data.campaigns, () => renderSpend(problem)));
+    if (data.editors) editorsCard(() => renderSpend(problem));
+  }
+  function editorsCard(redraw) {
+    const c = card("Who else can enter ad spend", "Admins always can. People added here see campaign names and spend only, not leads or sales."), row = el("div"), pick = el("select"), add = el("button", "", "Add"), msg = el("span", "lc-muted");
+    const save = async (id, allow) => {
+      msg.textContent = "Saving…";
+      try { data.editors = (await api("/api/conversion/editors", { method: "POST", body: JSON.stringify({ id, allow }) })).editors; redraw(); }
+      catch (e) { msg.textContent = e.message; }
+    };
+    data.editors.forEach(id => {
+      const person = data.people.find(p => p.id === id), line = el("p", "", (person ? person.name : "Former user") + " "), remove = el("button", "", "Remove");
+      remove.type = "button"; remove.onclick = () => save(id, false); line.append(remove); c.append(line);
+    });
+    data.people.filter(p => !data.editors.includes(p.id)).sort((a, b) => a.name.localeCompare(b.name)).forEach(p => { const o = el("option", "", p.name); o.value = p.id; pick.append(o); });
+    add.type = "button"; add.onclick = () => pick.value && save(pick.value, true);
+    row.append(pick, " ", add, " ", msg); c.append(row);
   }
   function header(extra) {
     const bar = el("div", "lc-bar"), right = el("div"), close = el("button", "", "Back to panel");
     close.type = "button"; close.onclick = () => { overlay.style.display = "none"; };
     if (extra) right.append(extra, " ");
     right.append(close);
-    bar.append(el("h2", "", "Lead conversion"), right);
+    bar.append(el("h2", "", full ? "Lead conversion" : "Ad spend"), right);
     return bar;
   }
   function render() {
@@ -330,7 +389,8 @@ function clientMain() {
       const S = data.conversions.filter(c => c.channel === name && c.source !== "Web organic");
       return [name, sp ? inr(sp) : "", L, sp && L ? inr(sp / L) : "", S.length, inr(sum(S, c => c.base_amount)), roi(sum(S, c => c.base_amount), sp)];
     }), [1, 2, 3, 4, 5, 6]);
-    if (data.canEditSpend) camp.append(spendForm(campaigns));
+    if (data.canEditSpend) camp.append(spendForm(campaigns, render));
+    if (data.editors) editorsCard(render);
     card("How these numbers are worked out", [
       "A lead is a contact who submitted a GHL form, counted once, in the month of their first form. The SIF Partner Interest Poll and test entries are left out.",
       "Meta Ads: Facebook lead forms, and website forms tagged as coming from Meta. Google Ads: forms with a Google click id. Web organic: all other website forms and the chat widget.",
@@ -341,7 +401,7 @@ function clientMain() {
     ].join(" "));
     overlay.scrollTop = top;
   }
-  function spendForm(campaigns) {
+  function spendForm(campaigns, redraw) {
     const f = el("form", "lc-bar"), left = el("div"), m = el("input"), p = el("select"), c = el("input"), s = el("input"), save = el("button", "", "Save spend"), msg = el("span", "lc-muted"), list = el("datalist");
     m.type = "month"; m.value = month; m.required = true;
     ["Meta Ads", "Google Ads"].forEach(x => p.append(el("option", "", x)));
@@ -354,7 +414,7 @@ function clientMain() {
       e.preventDefault(); save.disabled = true; msg.textContent = "Saving…";
       try {
         const r = await api("/api/conversion/spend", { method: "POST", body: JSON.stringify({ month: m.value, platform: p.value, campaign: c.value, spend: s.value }) });
-        data.spend = r.spend; render();
+        data.spend = r.spend; redraw();
       } catch (err) { msg.textContent = err.message; save.disabled = false; }
     };
     const wrap = el("div"); wrap.append(el("p", "lc-muted", "Add or change a month's spend for a campaign. Enter 0 to remove it."), f);

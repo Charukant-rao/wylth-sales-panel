@@ -49,5 +49,26 @@ assert.equal((await call("head", "/api/conversion/spend", "POST", spend)).status
 assert.equal((await call("admin", "/api/conversion/spend", "POST", spend)).data.spend.length, 1);
 assert.equal((await call("admin", "/api/conversion/spend", "POST", { ...spend, spend: 0 })).data.spend.length, 0);
 assert.equal((await call("admin", "/api/conversion/spend", "POST", { ...spend, month: "nov" })).status, 400);
+// someone an admin has added can enter spend, and sees nothing else
+const who = (id, role) => async path => { const j = await (await panel(role)(path)).json(); return Response.json({ ...j, me: { id, role } }); };
+const as = async (id, role, path, method = "GET", body) => {
+  const r = await conversionRoute(env, new URL("http://x" + path), method, { "x-panel-session": "s" }, body ? Buffer.from(JSON.stringify(body)) : null, who(id, role));
+  return { status: r.status, data: JSON.parse(r.body.toString()), text: r.body.toString() };
+};
+assert.equal((await as("u1", "rm", "/api/conversion/spend")).status, 403, "not added yet");
+assert.equal((await as("h", "head", "/api/conversion/editors", "POST", { id: "u1", allow: true })).status, 403, "only admins choose");
+assert.equal((await as("boss", "admin", "/api/conversion/editors", "POST", { id: "nobody", allow: true })).status, 400);
+assert.deepEqual((await as("boss", "admin", "/api/conversion/editors", "POST", { id: "u1", allow: true })).data.editors, ["u1"]);
+assert.equal((await as("u1", "rm", "/api/conversion/access")).data.full, false);
+assert.equal((await as("u1", "rm", "/api/conversion/spend", "POST", spend)).status, 200);
+const mine = await as("u1", "rm", "/api/conversion/spend");
+assert.equal(mine.data.spend.length, 1);
+assert.ok(!mine.text.includes("sample.invalid") && !mine.text.includes("Lead a") && !("people" in mine.data), "no leads or people in the spend view");
+assert.equal((await as("u1", "rm", "/api/conversion")).status, 403, "full view stays closed");
+assert.equal((await as("u1", "rm", "/api/conversion/editors", "POST", { id: "u1", allow: true })).status, 403);
+globalThis.fetch = async () => new Response("", { status: 401 });
+assert.equal((await as("u1", "rm", "/api/conversion/spend")).status, 200, "spend works while forms can't be read");
+await as("boss", "admin", "/api/conversion/editors", "POST", { id: "u1", allow: false });
+assert.equal((await as("u1", "rm", "/api/conversion/spend", "POST", spend)).status, 403, "removed");
 new Function(CLIENT_JS); // the page script parses
 console.log("conversion: all checks passed");
