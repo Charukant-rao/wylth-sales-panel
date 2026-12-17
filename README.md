@@ -46,6 +46,10 @@ Azure tweaks inside `src/worker.js`: the snapshot page count reads `SNAP_STEP` f
 - **Inside GHL** (left menu): GHL's own sign-in, as before. The **Open in new tab ↗** button opens the same session in a browser tab.
 - **Directly at salespanel.wylth.com**: the page sends you to **Sign in with Microsoft** (wylth.com accounts in the company tenant only). Your Microsoft email must match an active GHL user; you then get the same 8-hour session and the same role and visibility as in GHL. Code: `src/ms-auth.js`. Microsoft app registration: "Wylth Sales Panel", redirect `https://salespanel.wylth.com/auth/ms/callback`. The client secret expires after 2 years; renew it in Entra ID and update `MS_CLIENT_SECRET`.
 
+## Using it on a phone
+
+Open https://salespanel.wylth.com in Safari (iPhone) or Chrome (Android), then **Add to Home Screen** / **Install app**. Sign in with Microsoft as above. Code: `src/mobile.js`, icons in `src/icons/`.
+
 ## Running tests locally
 
 ```
