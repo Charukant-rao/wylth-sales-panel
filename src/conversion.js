@@ -1,0 +1,345 @@
+// Lead conversion page inside the Sales Panel: which Web, Meta and Google Ads form leads became Sold clients.
+// Lives beside worker.js and does not change it. Sold data, roles and sign-in all come from the panel's own /api/snap,
+// called with the viewer's session. Only admins and the sales head can open it; only admins can enter ad spend.
+
+const GHL = "https://services.leadconnectorhq.com";
+const GST = 0.18;
+const SOURCES = ["Web organic", "Meta Ads", "Google Ads"];
+const AD_SOURCES = ["Meta Ads", "Google Ads"];
+const LEADS_FROM = "2026-10-01";      // form lead data starts in Oct 2026
+const SALES_FROM = "2026-11";         // Oct 2026 Sold rows came from the bulk import, so they are not matched
+const SKIP_FORMS = new Set(["euIzTNr1VCd7oiXKAH7L"]); // SIF Partner Interest Poll
+const ARN_FIELD = "syixr2a9E3pAZNYrGraK";
+const SPEND_KEY = "convspend";
+
+class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+const out = (status, o) => ({ status, headers: { "content-type": "application/json", "cache-control": "private, no-store" }, body: Buffer.from(JSON.stringify(o)) });
+const header = (headers, name) => String((headers && (headers.get ? headers.get(name) : headers[name])) || "");
+
+// ---------- panel access ----------
+async function panelSnap(panelFetch, token, part) {
+  const r = await panelFetch("/api/snap?part=" + part, { headers: { "X-Panel-Session": token } });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new HttpError(r.status, j.error || "Could not read the panel data.");
+  return j;
+}
+async function access(panelFetch, token) {
+  if (!token) throw new HttpError(401, "Open the panel from the GHL left menu to sign in.");
+  const first = await panelSnap(panelFetch, token, 0);
+  if (!first.me || !Array.isArray(first.leads)) throw new HttpError(503, "The panel is still loading leads. Try again in a few minutes.");
+  const sales = (first.pipelines || []).some(p => /^wylth sales pipeline/i.test(p.name || ""));
+  if (!sales || !["admin", "head"].includes(first.me.role)) throw new HttpError(403, "Lead conversion is open to admins and the sales head only.");
+  return first;
+}
+
+// ---------- GHL form leads ----------
+async function ghlGet(env, path, query) {
+  const u = new URL(GHL + path);
+  Object.entries(query || {}).forEach(([k, v]) => u.searchParams.set(k, String(v)));
+  const r = await fetch(u, { headers: { Authorization: "Bearer " + env.GHL_API_TOKEN, Version: "2021-07-28", Accept: "application/json" } });
+  if (!r.ok) {
+    if (r.status === 401 || r.status === 403) throw new HttpError(502, "GHL refused to share form submissions. Add the View Forms (forms.readonly) scope to the panel's GHL token.");
+    throw new HttpError(502, "GHL request failed (" + r.status + ").");
+  }
+  return r.json();
+}
+const istDay = t => { const d = new Date(t); return isNaN(d) ? "" : new Date(d.getTime() + 19800000).toISOString().slice(0, 10); };
+const norm = s => String(s || "").trim().toLowerCase();
+const phone10 = s => { const d = String(s || "").replace(/\D/g, ""); return d.length >= 10 ? d.slice(-10) : ""; };
+
+export function classify(sub) {
+  const o = sub.others || {}, ed = o.eventData || {}, a = o.lastAttributionSource || ed.attributionSource || {}, up = ed.url_params || {};
+  const utm = norm(up.utm_source || a.utmSource || a.utm_source);
+  const campaign = String(a.campaign || a.utm_campaign || a.utmCampaign || up.utm_campaign || "").slice(0, 120);
+  if (up.gclid || a.gclid) return { source: "Google Ads", channel: campaign || "Google Ads" };
+  if (String(sub.formId).startsWith("fb-") || up.fbclid || a.fbclid || ["facebook", "fb", "ig", "instagram", "meta"].includes(utm)) return { source: "Meta Ads", channel: campaign || "Meta Ads" };
+  const via = String(ed.source || a.sessionSource || "");
+  const channel = /organic search/i.test(via) ? "Organic search" : /direct/i.test(via) ? "Direct" : via || "Direct";
+  return { source: "Web organic", channel: String(sub.formId).startsWith("cwf-") ? channel + " (website widget)" : channel };
+}
+
+// one lead per contact: their first form since LEADS_FROM
+export function formLeads(submissions) {
+  const by = new Map();
+  for (const s of submissions.slice().sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))) {
+    if (SKIP_FORMS.has(s.formId)) continue;
+    const o = s.others || {}, name = s.name || o.full_name || [o.first_name, o.last_name].filter(Boolean).join(" ");
+    const email = norm(s.email || o.email), phone = String(o.phone || s.phone || "");
+    if (/\btest(ing)?\b/i.test(name + " " + email) || /@example\.|@test\./.test(email)) continue;
+    const key = s.contactId || email || phone10(phone);
+    if (!key || by.has(key)) continue;
+    const date = istDay(s.createdAt);
+    if (date < LEADS_FROM) continue;
+    by.set(key, { cid: s.contactId || "", name, email, phone, arn: String(o[ARN_FIELD] || ""), date, at: s.createdAt, month: date.slice(0, 7), ...classify(s) });
+  }
+  return [...by.values()];
+}
+
+let FORMS_MEMO = { at: 0, v: null };
+async function loadSubmissions(env) {
+  if (FORMS_MEMO.v && Date.now() - FORMS_MEMO.at < 300e3 && !env.NO_MEMO) return FORMS_MEMO.v;
+  const all = [], end = new Date(Date.now() + 2 * 86400e3).toISOString().slice(0, 10);
+  for (let page = 1; page <= 80; page++) {
+    const d = await ghlGet(env, "/forms/submissions", { locationId: env.GHL_LOCATION_ID, limit: 100, page, startAt: LEADS_FROM, endAt: end });
+    all.push(...(d.submissions || []));
+    if (!d.meta || !d.meta.nextPage) break;
+  }
+  FORMS_MEMO = { at: Date.now(), v: all };
+  return all;
+}
+
+// ---------- sales ----------
+const round = n => Math.round(n * 100) / 100;
+// value before GST: the latest live quotation (after its discount), else the upfront amount without GST
+export function baseOf(quotes, upfront) {
+  const q = [].concat(quotes || []).filter(x => x && !x.cancelled && Array.isArray(x.items)).pop();
+  if (q) {
+    const sub = q.items.reduce((a, i) => a + (Number(i.yearly) || 0) * (Number(i.qty) || 0), 0);
+    if (sub > 0) return round(sub - Math.max(0, Math.min(Number(q.disc) || 0, sub)));
+  }
+  return Math.round((Number(upfront) || 0) / (1 + GST));
+}
+
+export function build(leads, snapLeads, quotes, pays, users, stages) {
+  const userName = new Map(users.map(u => [u.id, u.name]));
+  const byCid = new Map(), byEmail = new Map(), byPhone = new Map();
+  for (const l of leads) {
+    if (l.cid) byCid.set(l.cid, l);
+    if (l.email) byEmail.set(l.email, l);
+    if (phone10(l.phone)) byPhone.set(phone10(l.phone), l);
+  }
+  const match = c => byCid.get(c.cid) || byEmail.get(norm(c.email)) || byPhone.get(phone10(c.phone));
+  const card = new Map(), soldByMonth = {}, conv = new Map();
+  for (const c of snapLeads) {
+    const lead = match(c);
+    if (lead && !card.has(lead)) card.set(lead, c);
+    if (!c.sold) continue;
+    const saleDate = String(c.sold.date || "").slice(0, 10), month = saleDate.slice(0, 7);
+    if (!month) continue;
+    soldByMonth[month] = (soldByMonth[month] || 0) + 1;
+    if (!lead || month < SALES_FROM || lead.date > saleDate) continue;
+    const upfront = Number(c.sold.upfront) || 0, p = (pays || {})[c.id];
+    const key = month + "|" + (lead.cid || lead.email || lead.phone);
+    const row = conv.get(key) || { sale_month: month, client: c.name || lead.name, source: lead.source, channel: lead.channel, type: "", cid: lead.cid, lead_at: lead.at, lead_date: lead.date, sale_date: saleDate, rm: userName.get(c.own) || "Not assigned", base_amount: 0, received: 0 };
+    row.base_amount = round(row.base_amount + baseOf((quotes || {})[c.id], upfront));
+    row.received = round(row.received + (p && p.paid != null ? Number(p.paid) || 0 : upfront));
+    if (saleDate < row.sale_date) row.sale_date = saleDate;
+    conv.set(key, row);
+  }
+  const conversions = [...conv.values()].map(r => ({ ...r, days_to_convert: Math.round((Date.parse(r.sale_date) - Date.parse(r.lead_date)) / 86400e3) }));
+  const rows = leads.map(l => {
+    const c = card.get(l);
+    return { month: l.month, name: l.name, arn: l.arn || (c && c.arn) || "", phone: l.phone, email: l.email, lead_date: l.date, source: l.source, channel: l.channel, rm: (c && userName.get(c.own)) || "Not assigned", card_stage: (c && stages.get(c.st)) || "" };
+  });
+  return { leads: rows, conversions, sold: soldByMonth, rms: users.filter(u => u.active !== false && ["rm", "lead"].includes(u.role)).map(u => u.name) };
+}
+
+async function markNewOrExisting(env, conversions) {
+  await Promise.all(conversions.map(async r => {
+    if (r.cid) try {
+      const d = await ghlGet(env, "/contacts/" + encodeURIComponent(r.cid));
+      const added = Date.parse((d.contact || d).dateAdded);
+      if (added) r.type = Math.abs(Date.parse(r.lead_at) - added) < 3600e3 ? "New lead" : "Existing contact";
+    } catch { /* the column stays blank */ }
+    delete r.cid; delete r.lead_at;
+  }));
+}
+
+// ---------- ad spend (entered by an admin) ----------
+async function readSpend(env) { const r = await env.PANEL_KV.get(SPEND_KEY, "json"); return Array.isArray(r) ? r : []; }
+export function cleanSpend(b) {
+  const month = String(b.month || ""), platform = String(b.platform || ""), campaign = String(b.campaign || "").trim().slice(0, 120), spend = Number(b.spend || 0);
+  if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(month)) throw new HttpError(400, "Pick a month.");
+  if (!AD_SOURCES.includes(platform)) throw new HttpError(400, "Pick Meta Ads or Google Ads.");
+  if (!campaign) throw new HttpError(400, "Enter the campaign name.");
+  if (!(spend >= 0 && spend <= 1e8)) throw new HttpError(400, "Enter the spend in rupees.");
+  return { month, platform, campaign, spend: round(spend) };
+}
+
+export async function conversionRoute(env, u, method, headers, bodyBuf, panelFetch) {
+  if (u.pathname === "/conversion.js" && method === "GET") return { status: 200, headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" }, body: Buffer.from(CLIENT_JS) };
+  try {
+    const token = header(headers, "x-panel-session");
+    const first = await access(panelFetch, token);
+    if (u.pathname === "/api/conversion/access" && method === "GET") return out(200, { ok: true });
+    if (u.pathname === "/api/conversion/spend" && method === "POST") {
+      if (first.me.role !== "admin") throw new HttpError(403, "Only admins can enter ad spend.");
+      let body; try { body = JSON.parse(bodyBuf.toString("utf8")); } catch { throw new HttpError(400, "Send JSON."); }
+      const row = cleanSpend(body);
+      const rows = (await readSpend(env)).filter(x => !(x.month === row.month && x.platform === row.platform && x.campaign === row.campaign));
+      if (row.spend > 0) rows.push(row);
+      await env.PANEL_KV.put(SPEND_KEY, JSON.stringify(rows));
+      return out(200, { ok: true, spend: rows });
+    }
+    if (u.pathname === "/api/conversion" && method === "GET") {
+      const rest = await Promise.all(Array.from({ length: Math.max(0, (Number(first.parts) || 1) - 1) }, (_, i) => panelSnap(panelFetch, token, i + 1)));
+      const snapLeads = [first, ...rest].flatMap(p => p.leads || []);
+      const stages = new Map((first.pipelines || []).flatMap(p => (p.stages || []).map(s => [s.id, s.name])));
+      const data = build(formLeads(await loadSubmissions(env)), snapLeads, first.quotes, first.pays, first.users || [], stages);
+      await markNewOrExisting(env, data.conversions);
+      return out(200, { ...data, spend: await readSpend(env), canEditSpend: first.me.role === "admin", sources: SOURCES, at: new Date().toISOString() });
+    }
+    return out(404, { error: "Not found." });
+  } catch (e) {
+    if (!e.status) console.error("conversion_error", e && e.message);
+    return out(e.status || 500, { error: e.status ? e.message : "Something went wrong." });
+  }
+}
+
+// ---------- page ----------
+// Added to the Sales Panel page. It reuses the session the panel already sends, and shows a button to admins and head.
+function clientMain() {
+  const realFetch = window.fetch.bind(window);
+  let token = "", checked = "", button = null, overlay = null, data = null, month = "", rmPick = "";
+  window.fetch = function (input, init) {
+    try {
+      const h = new Headers((init && init.headers) || (input && input.headers) || {}).get("x-panel-session");
+      if (h) { token = h; if (checked !== h) { checked = h; setTimeout(check, 0); } }
+    } catch (e) { /* never get in the panel's way */ }
+    return realFetch(input, init);
+  };
+  const api = async (path, init) => {
+    const r = await realFetch(path, Object.assign({}, init, { headers: { "X-Panel-Session": token, "Content-Type": "application/json" } }));
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || "Request failed (" + r.status + ")");
+    return j;
+  };
+  async function check() {
+    try { await api("/api/conversion/access"); } catch (e) { return; }
+    if (button) return;
+    button = el("button", "lc-open", "Lead conversion");
+    button.type = "button";
+    button.onclick = open;
+    document.body.append(style(), button);
+  }
+  function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+  function style() {
+    return el("style", "", [
+      ".lc-open{position:fixed;right:16px;bottom:16px;z-index:9000;background:#0e9f8e;color:#fff;border:0;border-radius:20px;padding:10px 16px;font:600 13px system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.2)}",
+      ".lc-view{position:fixed;inset:0;z-index:9500;overflow:auto;background:#f7f9fb;color:#1f2937;font:13px system-ui,sans-serif;padding:20px}",
+      ".lc-view h2{font-size:20px;margin:0}.lc-view h3{font-size:14px;margin:0 0 8px}",
+      ".lc-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:space-between;margin-bottom:14px}",
+      ".lc-view select,.lc-view input,.lc-view button{font:inherit;padding:6px 10px;border:1px solid #d5dbe3;border-radius:8px;background:#fff;color:inherit}",
+      ".lc-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}",
+      ".lc-card{background:#fff;border:1px solid #e3e8ee;border-radius:10px;padding:14px;margin-bottom:14px;overflow-x:auto}",
+      ".lc-kpis .lc-card{margin:0;border-top:3px solid #0e9f8e}.lc-num{font-size:22px;font-weight:700;margin-top:4px}",
+      ".lc-muted{color:#6b7280}.lc-view table{border-collapse:collapse;width:100%}",
+      ".lc-view th,.lc-view td{text-align:left;white-space:nowrap;padding:6px 10px;border-bottom:1px solid #eef1f4}.lc-view th{color:#6b7280;font-size:11px;text-transform:uppercase}",
+      ".lc-view .r{text-align:right}.lc-click{cursor:pointer}.lc-click:hover,.lc-picked{background:#eefaf8}"
+    ].join(""));
+  }
+  const inr = v => "₹" + Math.round(Number(v) || 0).toLocaleString("en-IN");
+  const monthName = m => m ? new Date(m + "-01T00:00:00Z").toLocaleDateString("en-GB", { month: "short", year: "numeric", timeZone: "UTC" }) : "";
+  const sum = (a, f) => a.reduce((t, x) => t + (Number(f(x)) || 0), 0);
+  const pct = (a, b) => b ? (a / b * 100).toFixed(1) + "%" : "—";
+  const roi = (sales, spend) => spend ? Math.round((sales - spend) / spend * 100).toLocaleString("en-IN") + "%" : "—";
+  function table(card, heads, rows, numeric, onRow, picked) {
+    const t = el("table"), head = el("tr");
+    heads.forEach((h, i) => head.append(el("th", numeric.includes(i) ? "r" : "", h)));
+    t.append(head);
+    rows.forEach((row, n) => {
+      const tr = el("tr");
+      row.forEach((v, i) => tr.append(el("td", numeric.includes(i) ? "r" : "", v === "" || v == null ? "—" : String(v))));
+      if (onRow) { tr.className = "lc-click" + (picked === row[0] ? " lc-picked" : ""); tr.onclick = () => onRow(row, n); }
+      t.append(tr);
+    });
+    if (!rows.length) { const tr = el("tr"), td = el("td", "lc-muted", "Nothing for this month yet."); td.colSpan = heads.length; tr.append(td); t.append(tr); }
+    card.append(t);
+  }
+  function card(title, note) { const c = el("div", "lc-card"); c.append(el("h3", "", title)); if (note) c.append(el("p", "lc-muted", note)); overlay.append(c); return c; }
+
+  async function open() {
+    if (!overlay) { overlay = el("div", "lc-view"); document.body.append(overlay); }
+    overlay.hidden = false; overlay.style.display = "";
+    overlay.replaceChildren(header(), el("p", "lc-muted", "Loading leads and sales…"));
+    try { data = await api("/api/conversion"); render(); }
+    catch (e) { overlay.replaceChildren(header(), el("p", "", e.message)); }
+  }
+  function header(extra) {
+    const bar = el("div", "lc-bar"), right = el("div"), close = el("button", "", "Back to panel");
+    close.type = "button"; close.onclick = () => { overlay.style.display = "none"; };
+    if (extra) right.append(extra, " ");
+    right.append(close);
+    bar.append(el("h2", "", "Lead conversion"), right);
+    return bar;
+  }
+  function render() {
+    const months = [...new Set(data.leads.map(l => l.month))].sort().reverse();
+    if (!months.includes(month)) month = months[0] || "";
+    const pick = el("select");
+    months.forEach(m => { const o = el("option", "", monthName(m)); o.value = m; pick.append(o); });
+    pick.value = month;
+    pick.onchange = () => { month = pick.value; render(); };
+    const top = overlay.scrollTop;
+    overlay.replaceChildren(header(pick));
+
+    const leads = data.leads.filter(l => l.month === month);
+    const sold = data.conversions.filter(c => c.sale_month === month);
+    const bought = data.conversions.filter(c => c.lead_date.slice(0, 7) === month);
+    const spend = data.spend.filter(s => s.month === month);
+    const spent = sum(spend, s => s.spend);
+    const adSales = sum(sold.filter(c => c.source !== "Web organic"), c => c.base_amount);
+    const kpis = el("div", "lc-kpis");
+    [["Leads received", leads.length], ["Converted this month", sold.length + " of " + (data.sold[month] || 0) + " sold"], ["Conversion rate", pct(bought.length, leads.length)], ["Amount received", inr(sum(sold, c => c.received))], ["Ad spend", spent ? inr(spent) : "Not entered"], ["Ad ROI", roi(adSales, spent)]].forEach(([k, v]) => {
+      const c = el("div", "lc-card"); c.append(el("div", "lc-muted", k), el("div", "lc-num", String(v))); kpis.append(c);
+    });
+    overlay.append(kpis);
+
+    table(card("By source"), ["Source", "Leads", "Bought so far", "Conversion", "Sold this month", "Amount received", "Ad spend"], data.sources.map(s => {
+      const L = leads.filter(l => l.source === s).length, S = sold.filter(c => c.source === s), B = bought.filter(c => c.source === s).length;
+      return [s, L, B, pct(B, L), S.length, inr(sum(S, c => c.received)), s === "Web organic" ? "" : inr(sum(spend.filter(x => x.platform === s), x => x.spend))];
+    }), [1, 2, 3, 4, 5, 6]);
+
+    table(card("Leads received each month"), ["Month", ...data.sources, "Total"], months.map(m => {
+      const L = data.leads.filter(l => l.month === m);
+      return [monthName(m), ...data.sources.map(s => L.filter(l => l.source === s).length), L.length];
+    }), [1, 2, 3, 4]);
+
+    table(card("Converted leads", "Clients sold this month who first came in through a Web, Meta or Google Ads form."), ["Client", "Source", "Channel", "Type", "Lead received", "Converted", "Days", "RM", "Before GST", "Received"],
+      sold.slice().sort((a, b) => b.sale_date.localeCompare(a.sale_date)).map(c => [c.client, c.source, c.channel, c.type, c.lead_date, c.sale_date, c.days_to_convert, c.rm, inr(c.base_amount), inr(c.received)]), [6, 8, 9]);
+
+    const names = [...new Set([...data.rms, ...leads.map(l => l.rm), ...sold.map(c => c.rm)])].filter(n => n !== "Not assigned");
+    const rmRows = names.map(n => {
+      const L = leads.filter(l => l.rm === n), S = sold.filter(c => c.rm === n);
+      return [n, L.length, ...data.sources.map(s => L.filter(l => l.source === s).length), S.length, pct(S.length, L.length), inr(sum(S, c => c.received))];
+    }).sort((a, b) => b[5] - a[5] || b[1] - a[1] || a[0].localeCompare(b[0]));
+    const none = leads.filter(l => l.rm === "Not assigned"), noneSold = sold.filter(c => c.rm === "Not assigned");
+    rmRows.push(["Not assigned", none.length, ...data.sources.map(s => none.filter(l => l.source === s).length), noneSold.length, pct(noneSold.length, none.length), inr(sum(noneSold, c => c.received))]);
+    table(card("By RM", "Click an RM to see their leads below."), ["RM", "Leads", "Web", "Meta", "Google", "Converted", "Conversion", "Received"], rmRows, [1, 2, 3, 4, 5, 6, 7], row => { rmPick = rmPick === row[0] ? "" : row[0]; render(); }, rmPick);
+
+    const mine = leads.filter(l => !rmPick || l.rm === rmPick).sort((a, b) => b.lead_date.localeCompare(a.lead_date));
+    table(card("Leads of " + (rmPick || "all RMs") + " (" + mine.length + ")"), ["Name", "ARN", "Mobile", "Email", "Lead received", "Source", "Channel", "RM", "Card stage"],
+      mine.map(l => [l.name, l.arn, l.phone, l.email, l.lead_date, l.source, l.channel, l.rm, l.card_stage]), []);
+
+    const campaigns = [...new Set([...data.spend.map(s => s.campaign), ...data.leads.filter(l => l.source !== "Web organic").map(l => l.channel)])];
+    const camp = card("Campaigns: spend and ROI", "All months. ROI compares sales before GST with ad spend before GST.");
+    table(camp, ["Campaign", "Spend", "Leads", "Cost per lead", "Converted", "Sales before GST", "ROI"], campaigns.map(name => {
+      const sp = sum(data.spend.filter(s => s.campaign === name), s => s.spend);
+      const L = data.leads.filter(l => l.channel === name && l.source !== "Web organic").length;
+      const S = data.conversions.filter(c => c.channel === name && c.source !== "Web organic");
+      return [name, sp ? inr(sp) : "", L, sp && L ? inr(sp / L) : "", S.length, inr(sum(S, c => c.base_amount)), roi(sum(S, c => c.base_amount), sp)];
+    }), [1, 2, 3, 4, 5, 6]);
+    if (data.canEditSpend) camp.append(spendForm(campaigns));
+    overlay.scrollTop = top;
+  }
+  function spendForm(campaigns) {
+    const f = el("form", "lc-bar"), left = el("div"), m = el("input"), p = el("select"), c = el("input"), s = el("input"), save = el("button", "", "Save spend"), msg = el("span", "lc-muted"), list = el("datalist");
+    m.type = "month"; m.value = month; m.required = true;
+    ["Meta Ads", "Google Ads"].forEach(x => p.append(el("option", "", x)));
+    list.id = "lc-campaigns"; campaigns.forEach(x => { const o = el("option"); o.value = x; list.append(o); });
+    c.placeholder = "Campaign name"; c.setAttribute("list", list.id); c.required = true; c.size = 36;
+    s.type = "number"; s.min = "0"; s.step = "0.01"; s.placeholder = "Spend ₹ before GST"; s.required = true;
+    left.append(m, " ", p, " ", c, " ", s, " ", save, " ", msg, list);
+    f.append(left);
+    f.onsubmit = async e => {
+      e.preventDefault(); save.disabled = true; msg.textContent = "Saving…";
+      try {
+        const r = await api("/api/conversion/spend", { method: "POST", body: JSON.stringify({ month: m.value, platform: p.value, campaign: c.value, spend: s.value }) });
+        data.spend = r.spend; render();
+      } catch (err) { msg.textContent = err.message; save.disabled = false; }
+    };
+    const wrap = el("div"); wrap.append(el("p", "lc-muted", "Add or change a month's spend for a campaign. Enter 0 to remove it."), f);
+    return wrap;
+  }
+}
+export const CLIENT_JS = "(" + clientMain.toString() + ")();";

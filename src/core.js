@@ -8,6 +8,7 @@ import worker from "./worker.js";
 import { msLogin, msCallback, sessionForEmail } from "./ms-auth.js";
 import { peLookup } from "./pe-tracker.js";
 import { syncDistributors } from "./distributors.js";
+import { conversionRoute } from "./conversion.js";
 
 export function blobStore(container) {
   const name = k => encodeURIComponent(k);
@@ -76,16 +77,30 @@ export async function handle(env, method, url, headers, bodyBuf) {
     return { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" }, body: Buffer.from(JSON.stringify(o)) };
   }
   if (u.pathname === "/api/feed/scorecard" && method === "POST") return scorecardFeed(env, u, headers, bodyBuf);
+  if (u.pathname === "/conversion.js" || u.pathname === "/api/conversion" || u.pathname.startsWith("/api/conversion/")) { // Lead conversion page
+    const panelFetch = (path, opts) => worker.fetch(new Request(u.origin + path, opts), env, { waitUntil() {}, passThroughOnException() {} });
+    return zip(headers, await conversionRoute(env, u, method, headers, bodyBuf, panelFetch));
+  }
   const init = { method, headers };
   if (!["GET", "HEAD"].includes(method) && bodyBuf && bodyBuf.length) init.body = bodyBuf;
   const r = await worker.fetch(new Request(url, init), env, { waitUntil() {}, passThroughOnException() {} });
   let body = Buffer.from(await r.arrayBuffer());
   const out = {}; r.headers.forEach((v, k) => { out[k] = v; });
+  // the Sales Panel page also loads the Lead conversion script (before the panel's own scripts)
+  if (method === "GET" && u.pathname === "/" && r.status === 200 && /text\/html/.test(out["content-type"] || "")) {
+    body = Buffer.from(body.toString("utf8").replace(/^(\s*<!doctype[^>]*>)?/i, m => m + '<script src="/conversion.js"></script>'));
+    delete out["content-length"];
+  }
+  return zip(headers, { status: r.status, headers: out, body });
+}
+
+function zip(headers, res) {
+  let { status, headers: out, body } = res;
   const ae = (headers.get ? headers.get("accept-encoding") : headers["accept-encoding"]) || "";
   if (body.length > 1024 && /gzip/.test(ae) && ZIP.test(out["content-type"] || "") && !out["content-encoding"]) {
     body = zlib.gzipSync(body); out["content-encoding"] = "gzip"; out["vary"] = "Accept-Encoding";
   }
-  return { status: r.status, headers: out, body };
+  return { status, headers: out, body };
 }
 
 // ---- moving from Cloudflare: copy the old store across until the GHL links are switched (setting MIGRATE_FROM) ----
