@@ -24,7 +24,8 @@ globalThis.fetch = async (input, init = {}) => {
 const kv = new Map();
 const env = { GHL_SSO_KEY: "k", GHL_LOCATION_ID: LOC, GHL_API_TOKEN: "t",
   PANEL_KV: { async get(k, t) { const v = kv.get(k); return v == null ? null : t === "json" ? JSON.parse(v) : v; }, async put(k, v) { kv.set(k, v); }, async delete(k) { kv.delete(k); }, async list() { return { keys: [], list_complete: true }; }, async getWithMetadata(k) { return { value: kv.get(k) ?? null, metadata: null }; } } };
-kv.set("cfg", JSON.stringify({ users: { "admin@example.com": { role: "admin" } } }));
+// Most of this file tests the live flow (team mails on, reminders on). The hold mode (default) is tested at the end.
+kv.set("cfg", JSON.stringify({ users: { "admin@example.com": { role: "admin" } }, onbHold: false, onbRemind: true }));
 const tokA = await panelSession(env, { app: "sales", sub: "u-admin", email: "admin@example.com", name: "Admin" });
 const tokR = await panelSession(env, { app: "sales", sub: "u-rm1", email: "rm1@wylth.com", name: "RM One" });
 const act = async (tok, b) => { const r = await worker.fetch(new Request("https://p/api/action", { method: "POST", headers: { "content-type": "application/json", "X-Panel-Session": tok }, body: JSON.stringify(b) }), env, { waitUntil() {} }); return { status: r.status, body: await r.json().catch(() => ({})) }; };
@@ -270,4 +271,16 @@ r = await act(tokR, { action: "empget" });
 ok(r.status === 200 && r.body.me && r.body.me.imei1 === "111" && !r.body.all && !JSON.stringify(r.body).includes("222"), "an employee sees only their own profile", JSON.stringify(r.body).slice(0, 160));
 r = await act(tokA, { action: "empget" });
 ok(r.status === 200 && Array.isArray(r.body.all) && r.body.all.length === 2, "the admin can see every profile");
+// Hold mode (the default until Arpit switches it off): only customer success gets the form; every other onboarding mail goes to the sales head only; reminders paused
+{ kv.set("cfg", JSON.stringify({ users: { "admin@example.com": { role: "admin" } } }));
+  const o = JSON.parse(kv.get("onb:opp1abcdefgh")); o.at = new Date(Date.now() - 12e4).toISOString(); kv.set("onb:opp1abcdefgh", JSON.stringify(o));
+  kv.delete("ot:opp1abcdefgh");
+  const h0 = sent.length;
+  const gh = await post({ data: full });
+  const hs = sent.slice(h0), csMail = hs.find(x => /^NEW ONBOARDING DETAILS-ARN-123456/.test(x.subject || "")), held = hs.filter(x => /^\[ON HOLD - would go to /.test(x.subject || ""));
+  ok(gh.status === 200 && csMail && !/ON HOLD/.test(csMail.subject), "on hold: customer success still gets the onboarding form as normal", gh.status + " " + hs.map(x => x.subject).join(" | ").slice(0, 300));
+  ok(held.length >= 1 && held.every(x => !(x.emailCc || []).length && /would have gone to/.test(x.html)), "on hold: the app / website team mails come to the sales head only, saying who they were for", held.map(x => x.subject).join(" | ").slice(0, 300));
+  const h1 = sent.length; const rr = await act(tokA, { action: "otupd", id: "opp1abcdefgh", team: "app", s: "In progress", note: "test" });
+  const up = sent.slice(h1);
+  ok(rr.status === 200 && up.length >= 1 && up.every(x => /^\[ON HOLD/.test(x.subject || "") && !(x.emailCc || []).length), "on hold: status update mails also come to the sales head only", up.map(x => x.subject).join(" | ").slice(0, 200)); }
 console.log(pass + " passed, " + fail + " failed"); process.exit(fail ? 1 : 0);
