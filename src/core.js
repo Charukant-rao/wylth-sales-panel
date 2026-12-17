@@ -9,6 +9,7 @@ import { msLogin, msCallback, sessionForEmail } from "./ms-auth.js";
 import { peLookup } from "./pe-tracker.js";
 import { syncDistributors } from "./distributors.js";
 import { conversionRoute } from "./conversion.js";
+import { mobileRoute, MOBILE_HEAD } from "./mobile.js";
 
 export function blobStore(container) {
   const name = k => encodeURIComponent(k);
@@ -64,6 +65,7 @@ async function scorecardFeed(env, u, headers, bodyBuf) {
 const ZIP = /json|text|javascript|svg/;
 export async function handle(env, method, url, headers, bodyBuf) {
   const u = new URL(url);
+  const asset = mobileRoute(method, u.pathname); if (asset) return asset;
   if (u.pathname === "/__mirror") return mirrorRoute(env);
   if (u.pathname === "/auth/ms/login" && method === "GET") return msLogin(env, u);
   if (u.pathname === "/auth/ms/callback" && method === "GET") return msCallback(env, u, headers);
@@ -86,9 +88,9 @@ export async function handle(env, method, url, headers, bodyBuf) {
   const r = await worker.fetch(new Request(url, init), env, { waitUntil() {}, passThroughOnException() {} });
   let body = Buffer.from(await r.arrayBuffer());
   const out = {}; r.headers.forEach((v, k) => { out[k] = v; });
-  // the Sales Panel page also loads the Lead conversion script (before the panel's own scripts)
+  // the Sales Panel page also gets the phone app tags, and loads the Lead conversion script (before the panel's own scripts)
   if (method === "GET" && u.pathname === "/" && r.status === 200 && /text\/html/.test(out["content-type"] || "")) {
-    body = Buffer.from(body.toString("utf8").replace(/^(\s*<!doctype[^>]*>)?/i, m => m + '<script src="/conversion.js"></script>'));
+    body = Buffer.from(body.toString("utf8").replace(/^(\s*<!doctype[^>]*>)?/i, m => m + MOBILE_HEAD + '<script src="/conversion.js"></script>'));
     delete out["content-length"];
   }
   return zip(headers, { status: r.status, headers: out, body });
