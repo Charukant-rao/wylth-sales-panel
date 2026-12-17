@@ -225,6 +225,7 @@ function clientMain() {
       ".lc-kpis .lc-card{margin:0;border-top:3px solid #0e9f8e}.lc-num{font-size:22px;font-weight:700;margin-top:4px}",
       ".lc-muted{color:#6b7280}.lc-view table{border-collapse:collapse;width:100%}",
       ".lc-view th,.lc-view td{text-align:left;white-space:nowrap;padding:6px 10px;border-bottom:1px solid #eef1f4}.lc-view th{color:#6b7280;font-size:11px;text-transform:uppercase}",
+      ".lc-key{display:flex;gap:16px}.lc-key span{padding-left:6px}.lc-chart{display:flex;gap:28px;margin-top:12px;align-items:flex-end}.lc-group{text-align:center}.lc-set{display:flex;gap:4px;align-items:flex-end;justify-content:center}.lc-col{display:flex;flex-direction:column;align-items:center;font-size:11px}.lc-col i{display:block;width:22px;border-radius:3px 3px 0 0}",
       ".lc-view .r{text-align:right}.lc-click{cursor:pointer}.lc-click:hover,.lc-picked{background:#eefaf8}"
     ].join(""));
   }
@@ -280,20 +281,30 @@ function clientMain() {
     const spent = sum(spend, s => s.spend);
     const adSales = sum(sold.filter(c => c.source !== "Web organic"), c => c.base_amount);
     const kpis = el("div", "lc-kpis");
-    [["Leads received", leads.length], ["Converted this month", sold.length + " of " + (data.sold[month] || 0) + " sold"], ["Conversion rate", pct(bought.length, leads.length)], ["Amount received", inr(sum(sold, c => c.received))], ["Ad spend", spent ? inr(spent) : "Not entered"], ["Ad ROI", roi(adSales, spent)]].forEach(([k, v]) => {
+    [["Leads received", leads.length], ["Converted this month", sold.length], ["Conversion rate", pct(bought.length, leads.length)], ["Amount received", inr(sum(sold, c => c.received))], ["Ad spend", spent ? inr(spent) : "Not entered"], ["Ad ROI", roi(adSales, spent)]].forEach(([k, v]) => {
       const c = el("div", "lc-card"); c.append(el("div", "lc-muted", k), el("div", "lc-num", String(v))); kpis.append(c);
     });
-    overlay.append(kpis);
+    overlay.append(el("p", "", sold.length + " of " + (data.sold[month] || 0) + " clients sold in " + monthName(month) + " came from Web, Meta or Google Ads leads, with " + inr(sum(sold, c => c.received)) + " received from them."), kpis);
 
     table(card("By source"), ["Source", "Leads", "Bought so far", "Conversion", "Sold this month", "Amount received", "Ad spend"], data.sources.map(s => {
       const L = leads.filter(l => l.source === s).length, S = sold.filter(c => c.source === s), B = bought.filter(c => c.source === s).length;
       return [s, L, B, pct(B, L), S.length, inr(sum(S, c => c.received)), s === "Web organic" ? "" : inr(sum(spend.filter(x => x.platform === s), x => x.spend))];
     }), [1, 2, 3, 4, 5, 6]);
 
-    table(card("Leads received each month"), ["Month", ...data.sources, "Total"], months.map(m => {
-      const L = data.leads.filter(l => l.month === m);
-      return [monthName(m), ...data.sources.map(s => L.filter(l => l.source === s).length), L.length];
-    }), [1, 2, 3, 4]);
+    const chart = card("Leads received each month, by source", "Lead data starts in October 2026."), bars = el("div", "lc-chart"), key = el("div", "lc-key");
+    const colours = ["#0e9f8e", "#3b6fd8", "#e8a13a"];
+    const peak = Math.max(1, ...months.flatMap(m => data.sources.map(s => data.leads.filter(l => l.month === m && l.source === s).length)));
+    data.sources.forEach((s, i) => { const k = el("span", "", s); k.style.borderLeft = "10px solid " + colours[i]; key.append(k); });
+    months.slice().reverse().forEach(m => {
+      const group = el("div", "lc-group"), set = el("div", "lc-set");
+      data.sources.forEach((s, i) => {
+        const n = data.leads.filter(l => l.month === m && l.source === s).length, bar = el("div", "lc-col"), fill = el("i");
+        fill.style.height = Math.round(n / peak * 110) + "px"; fill.style.background = colours[i]; bar.title = s + ": " + n;
+        bar.append(el("span", "", String(n)), fill); set.append(bar);
+      });
+      group.append(set, el("div", "lc-muted", monthName(m))); bars.append(group);
+    });
+    chart.append(key, bars);
 
     table(card("Converted leads", "Clients sold this month who first came in through a Web, Meta or Google Ads form."), ["Client", "Source", "Channel", "Type", "Lead received", "Converted", "Days", "RM", "Before GST", "Received"],
       sold.slice().sort((a, b) => b.sale_date.localeCompare(a.sale_date)).map(c => [c.client, c.source, c.channel, c.type, c.lead_date, c.sale_date, c.days_to_convert, c.rm, inr(c.base_amount), inr(c.received)]), [6, 8, 9]);
@@ -320,6 +331,14 @@ function clientMain() {
       return [name, sp ? inr(sp) : "", L, sp && L ? inr(sp / L) : "", S.length, inr(sum(S, c => c.base_amount)), roi(sum(S, c => c.base_amount), sp)];
     }), [1, 2, 3, 4, 5, 6]);
     if (data.canEditSpend) camp.append(spendForm(campaigns));
+    card("How these numbers are worked out", [
+      "A lead is a contact who submitted a GHL form, counted once, in the month of their first form. The SIF Partner Interest Poll and test entries are left out.",
+      "Meta Ads: Facebook lead forms, and website forms tagged as coming from Meta. Google Ads: forms with a Google click id. Web organic: all other website forms and the chat widget.",
+      "Converted: a lead whose client is Sold in the panel, matched by contact, email or phone. October 2026 sales are not matched because they were bulk imported.",
+      "New lead means the form created the contact; Existing contact means they were already in GHL.",
+      "Before GST: the latest quotation after discount, or the upfront amount without GST. Received: the payment recorded in the panel, or the upfront amount.",
+      "Conversion rate: the share of the month's leads that have bought so far. ROI: (ad sales before GST minus spend) divided by spend."
+    ].join(" "));
     overlay.scrollTop = top;
   }
   function spendForm(campaigns) {
