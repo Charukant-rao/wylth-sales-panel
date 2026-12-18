@@ -11,4 +11,5 @@ for (const src of [...j.icons.map(i => i.src), "/apple-touch-icon.png"]) {
 const page = (await get("/")).body.toString();
 ok(page.includes('rel="manifest"') && page.includes('rel="apple-touch-icon"'), "sales page has the phone app tags");
 ok(page.includes('<script src="/conversion.js">'), "lead conversion script still loads");
+ok(page.includes('<script src="/leadviews.js">'), "new assigned script loads");
 console.log(pass + " passed, " + fail + " failed"); process.exit(fail ? 1 : 0);
