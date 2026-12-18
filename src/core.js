@@ -10,6 +10,7 @@ import { peLookup } from "./pe-tracker.js";
 import { syncDistributors } from "./distributors.js";
 import { conversionRoute } from "./conversion.js";
 import { mobileRoute, MOBILE_HEAD } from "./mobile.js";
+import { leadViewsRoute, assignSync } from "./leadviews.js";
 
 export function blobStore(container) {
   const name = k => encodeURIComponent(k);
@@ -83,14 +84,18 @@ export async function handle(env, method, url, headers, bodyBuf) {
     const panelFetch = (path, opts) => worker.fetch(new Request(u.origin + path, opts), env, { waitUntil() {}, passThroughOnException() {} });
     return zip(headers, await conversionRoute(env, u, method, headers, bodyBuf, panelFetch));
   }
+  if (u.pathname === "/leadviews.js" || u.pathname.startsWith("/api/leadviews/")) { // New assigned and Sold ↔ Leads views
+    const panelFetch = (path, opts) => worker.fetch(new Request(u.origin + path, opts), env, { waitUntil() {}, passThroughOnException() {} });
+    return zip(headers, await leadViewsRoute(env, u, method, headers, panelFetch));
+  }
   const init = { method, headers };
   if (!["GET", "HEAD"].includes(method) && bodyBuf && bodyBuf.length) init.body = bodyBuf;
   const r = await worker.fetch(new Request(url, init), env, { waitUntil() {}, passThroughOnException() {} });
   let body = Buffer.from(await r.arrayBuffer());
   const out = {}; r.headers.forEach((v, k) => { out[k] = v; });
-  // the Sales Panel page also gets the phone app tags, and loads the Lead conversion script (before the panel's own scripts)
+  // the Sales Panel page also gets the phone app tags, and loads the Lead conversion and New assigned scripts (before the panel's own scripts)
   if (method === "GET" && u.pathname === "/" && r.status === 200 && /text\/html/.test(out["content-type"] || "")) {
-    body = Buffer.from(body.toString("utf8").replace(/^(\s*<!doctype[^>]*>)?/i, m => m + MOBILE_HEAD + '<script src="/conversion.js"></script>'));
+    body = Buffer.from(body.toString("utf8").replace(/^(\s*<!doctype[^>]*>)?/i, m => m + MOBILE_HEAD + '<script src="/conversion.js"></script><script src="/leadviews.js"></script>'));
     delete out["content-length"];
   }
   return zip(headers, { status: r.status, headers: out, body });
@@ -142,6 +147,8 @@ export async function sync(env, log) {
   const dg = await env.PANEL_KV.get("snapdiag", "json").catch(() => null);
   if (mErr) await env.PANEL_KV.put("snapdiag", JSON.stringify({ at: Date.now(), ok: false, err: mErr, ms: Date.now() - t0 }));
   else if (!dg || dg.at < t0) await env.PANEL_KV.put("snapdiag", JSON.stringify({ at: Date.now(), ok: true, ms: Date.now() - t0 }));
+  // who holds each lead and since when, for the New assigned view
+  try { const a = await assignSync(env); if (a.newlyAssigned) log("assignments", a); } catch (e) { log("assignment log failed", e.message); }
   // AMFI Distributor List in Azure Blob → MFD list; only does work when the file has changed
   try { const d = await syncDistributors(env, log); if (!d.unchanged) log("distributors", d); } catch (e) { log("distributor import failed", e.message); }
 }
