@@ -104,6 +104,17 @@ export function baseOf(quotes, upfront) {
   return Math.round((Number(upfront) || 0) / (1 + GST));
 }
 
+// what became of a form lead in the panel: Sold, Lost, Open (with its call status) or Not in panel
+const STATUS_NAME = { fresh: "Fresh", follow: "Follow-up", hot: "Hot", cold: "Cold", booked: "Demo booked", demo: "Demo done", quote: "Quotation sent", sold: "Sold" };
+export function outcomeOf(c) {
+  if (!c) return { outcome: "Not in panel", status: "", next: "", sale_date: "", remark: "" };
+  const remark = String(c.remark || "").replace(/\s+/g, " ").trim().slice(0, 160);
+  if (c.sold || c.gs === "won") return { outcome: "Sold", status: "Sold", next: "", sale_date: String((c.sold && c.sold.date) || "").slice(0, 10), remark };
+  if (c.gs === "lost" || c.gs === "abandoned") return { outcome: "Lost", status: c.gs === "lost" ? "Lost" : "Abandoned", next: "", sale_date: "", remark };
+  const s = String(c.status || "");
+  return { outcome: "Open", status: c.qno ? "Quotation sent" : STATUS_NAME[s] || (s ? s[0].toUpperCase() + s.slice(1) : "Open"), next: String(c.next || "").slice(0, 10), sale_date: "", remark };
+}
+
 export function build(leads, snapLeads, quotes, pays, users, stages) {
   const userName = new Map(users.map(u => [u.id, u.name]));
   const byCid = new Map(), byEmail = new Map(), byPhone = new Map();
@@ -133,7 +144,7 @@ export function build(leads, snapLeads, quotes, pays, users, stages) {
   const conversions = [...conv.values()].map(r => ({ ...r, days_to_convert: Math.round((Date.parse(r.sale_date) - Date.parse(r.lead_date)) / 86400e3) }));
   const rows = leads.map(l => {
     const c = card.get(l);
-    return { month: l.month, name: l.name, arn: l.arn || (c && c.arn) || "", phone: l.phone, email: l.email, lead_date: l.date, source: l.source, channel: l.channel, rm: (c && userName.get(c.own)) || "Not assigned", card_stage: (c && stages.get(c.st)) || "" };
+    return { month: l.month, name: l.name, arn: l.arn || (c && c.arn) || "", phone: l.phone, email: l.email, lead_date: l.date, source: l.source, channel: l.channel, rm: (c && userName.get(c.own)) || "Not assigned", card_stage: (c && stages.get(c.st)) || "", ...outcomeOf(c) };
   });
   return { leads: rows, conversions, sold: soldByMonth, rms: users.filter(u => u.active !== false && ["rm", "lead"].includes(u.role)).map(u => u.name) };
 }
@@ -217,10 +228,12 @@ export async function conversionRoute(env, u, method, headers, bodyBuf, panelFet
 }
 
 // ---------- page ----------
-// Added to the Sales Panel page. It reuses the session the panel already sends, and shows a button to admins and head.
+// Added to the Sales Panel page. It reuses the session the panel already sends. For admins, the head and spend editors it adds
+// a "Lead conversion" (or "Ad spend") sub-tab under Performance: it sets window.LC_OK, and the panel's conv view calls LC_MOUNT.
 function clientMain() {
   const realFetch = window.fetch.bind(window);
-  let token = "", checked = "", full = false, button = null, overlay = null, data = null, month = "", rmPick = "";
+  // Shown as the "Lead conversion" sub-tab under Performance (no floating button). The panel draws <div id="lcHost"> and calls LC_MOUNT.
+  let token = "", checked = "", full = false, ready = false, overlay = null, data = null, loading = false, month = "", rmPick = "", outPick = "", allMonths = false;
   window.fetch = function (input, init) {
     try {
       const h = new Headers((init && init.headers) || (input && input.headers) || {}).get("x-panel-session");
@@ -236,17 +249,27 @@ function clientMain() {
   };
   async function check() {
     try { full = (await api("/api/conversion/access")).full; } catch (e) { return; }
-    if (button) return;
-    button = el("button", "lc-open", full ? "Lead conversion" : "Ad spend");
-    button.type = "button";
-    button.onclick = open;
-    document.body.append(style(), button);
+    window.LC_FULL = full;
+    if (ready) return;
+    ready = true;
+    document.head.append(style());
+    window.LC_OK = true;
+    try { if (typeof window.render === "function") window.render(); } catch (e) { /* the tab shows on the panel's next redraw */ }
   }
+  window.LC_MOUNT = function () {
+    const host = document.getElementById("lcHost");
+    if (!host || !ready) return;
+    overlay = host; overlay.className = "lc-view lc-inline";
+    if (data && !loading) { try { full && data.leads ? render() : renderSpend(); } catch (e) { open(); } }
+    else if (!loading) open();
+  };
   function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
   function style() {
     return el("style", "", [
-      ".lc-open{position:fixed;right:16px;bottom:16px;z-index:9000;background:#0e9f8e;color:#fff;border:0;border-radius:20px;padding:10px 16px;font:600 13px system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.2)}",
-      ".lc-view{position:fixed;inset:0;z-index:9500;overflow:auto;background:#f7f9fb;color:#1f2937;font:13px system-ui,sans-serif;padding:20px}",
+      ".lc-view{color:#1f2937;font:13px system-ui,sans-serif;padding:4px 0 20px}",
+      ".lc-filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}.lc-tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:600}",
+      ".lc-Sold{background:#d9f5ef;color:#066b5e}.lc-Open{background:#e6eefc;color:#274f9e}.lc-Lost{background:#fde8e8;color:#9b1c1c}.lc-Not{background:#eef1f4;color:#4b5563}",
+      ".lc-view td.lc-wrap{white-space:normal;min-width:220px;max-width:360px}",
       ".lc-view h2{font-size:20px;margin:0}.lc-view h3{font-size:14px;margin:0 0 8px}",
       ".lc-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:space-between;margin-bottom:14px}",
       ".lc-view select,.lc-view input,.lc-view button{font:inherit;padding:6px 10px;border:1px solid #d5dbe3;border-radius:8px;background:#fff;color:inherit}",
@@ -280,19 +303,24 @@ function clientMain() {
   function card(title, note) { const c = el("div", "lc-card"); c.append(el("h3", "", title)); if (note) c.append(el("p", "lc-muted", note)); overlay.append(c); return c; }
 
   async function open() {
-    if (!overlay) { overlay = el("div", "lc-view"); document.body.append(overlay); }
-    overlay.hidden = false; overlay.style.display = "";
+    if (!overlay) return;
+    loading = true;
     overlay.replaceChildren(header(), el("p", "lc-muted", full ? "Loading leads and sales…" : "Loading ad spend…"));
-    if (!full) return openSpend();
-    try { data = await api("/api/conversion"); render(); }
-    catch (e) { openSpend(e.message); }
+    try {
+      if (!full) return await openSpend();
+      try { data = await api("/api/conversion"); loading = false; host() && render(); }
+      catch (e) { await openSpend(e.message); }
+    } finally { loading = false; }
   }
+  // the panel redraws its page now and then; always draw into the current host
+  const host = () => { const h = document.getElementById("lcHost"); if (h && h !== overlay) { overlay = h; overlay.className = "lc-view lc-inline"; } return h; };
   // the spend screen: for people who only enter spend, and for admins while the full view can't load
   async function openSpend(problem) {
-    try { data = await api("/api/conversion/spend"); renderSpend(problem); }
-    catch (e) { overlay.replaceChildren(header(), el("p", "", problem || e.message)); }
+    try { data = await api("/api/conversion/spend"); loading = false; host() && renderSpend(problem); }
+    catch (e) { host() && overlay.replaceChildren(header(), el("p", "", problem || e.message)); }
   }
   function renderSpend(problem) {
+    host();
     overlay.replaceChildren(header());
     if (problem) overlay.append(el("p", "", problem));
     const list = card("Ad spend entered", "Amounts before GST.");
@@ -316,10 +344,10 @@ function clientMain() {
     row.append(pick, " ", add, " ", msg); c.append(row);
   }
   function header(extra) {
-    const bar = el("div", "lc-bar"), right = el("div"), close = el("button", "", "Back to panel");
-    close.type = "button"; close.onclick = () => { overlay.style.display = "none"; };
+    const bar = el("div", "lc-bar"), right = el("div"), again = el("button", "", "Refresh");
+    again.type = "button"; again.onclick = () => { data = null; open(); };
     if (extra) right.append(extra, " ");
-    right.append(close);
+    right.append(again);
     bar.append(el("h2", "", full ? "Lead conversion" : "Ad spend"), right);
     return bar;
   }
@@ -330,7 +358,8 @@ function clientMain() {
     months.forEach(m => { const o = el("option", "", monthName(m)); o.value = m; pick.append(o); });
     pick.value = month;
     pick.onchange = () => { month = pick.value; render(); };
-    const top = overlay.scrollTop;
+    host();
+    const top = window.scrollY;
     overlay.replaceChildren(header(pick));
 
     const leads = data.leads.filter(l => l.month === month);
@@ -377,9 +406,7 @@ function clientMain() {
     rmRows.push(["Not assigned", none.length, ...data.sources.map(s => none.filter(l => l.source === s).length), noneSold.length, pct(noneSold.length, none.length), inr(sum(noneSold, c => c.received))]);
     table(card("By RM", "Click an RM to see their leads below."), ["RM", "Leads", "Web", "Meta", "Google", "Converted", "Conversion", "Received"], rmRows, [1, 2, 3, 4, 5, 6, 7], row => { rmPick = rmPick === row[0] ? "" : row[0]; render(); }, rmPick);
 
-    const mine = leads.filter(l => !rmPick || l.rm === rmPick).sort((a, b) => b.lead_date.localeCompare(a.lead_date));
-    table(card("Leads of " + (rmPick || "all RMs") + " (" + mine.length + ")"), ["Name", "ARN", "Mobile", "Email", "Lead received", "Source", "Channel", "RM", "Card stage"],
-      mine.map(l => [l.name, l.arn, l.phone, l.email, l.lead_date, l.source, l.channel, l.rm, l.card_stage]), []);
+    leadsByRm(names);
 
     const campaigns = [...new Set([...data.spend.map(s => s.campaign), ...data.leads.filter(l => l.source !== "Web organic").map(l => l.channel)])];
     const camp = card("Campaigns: spend and ROI", "All months. ROI compares sales before GST with ad spend before GST.");
@@ -399,7 +426,36 @@ function clientMain() {
       "Before GST: the latest quotation after discount, or the upfront amount without GST. Received: the payment recorded in the panel, or the upfront amount.",
       "Conversion rate: the share of the month's leads that have bought so far. ROI: (ad sales before GST minus spend) divided by spend."
     ].join(" "));
-    overlay.scrollTop = top;
+    window.scrollTo(0, top);
+  }
+  // Each RM's form leads and what became of each one, with RM / outcome / period filters
+  function leadsByRm(names) {
+    const pool = allMonths ? data.leads : data.leads.filter(l => l.month === month);
+    const rms = [...new Set([...names, ...pool.map(l => l.rm)])].filter(n => n && n !== "Not assigned").sort((a, b) => a.localeCompare(b)).concat(["Not assigned"]);
+    if (rmPick && !rms.includes(rmPick)) rms.unshift(rmPick);
+    const byRm = pool.filter(l => !rmPick || l.rm === rmPick);
+    const mine = byRm.filter(l => !outPick || l.outcome === outPick).sort((a, b) => b.lead_date.localeCompare(a.lead_date));
+    const count = k => byRm.filter(l => l.outcome === k).length;
+    const c = el("div", "lc-card"), bar = el("div", "lc-filters");
+    const sel = (opts, val, on, label) => { const s = el("select"); s.setAttribute("aria-label", label); opts.forEach(([v, t]) => { const o = el("option", "", t); o.value = v; s.append(o); }); s.value = val; s.onchange = () => on(s.value); return s; };
+    bar.append(
+      el("strong", "", "Leads and what happened to them"),
+      sel([["", "All RMs"], ...rms.map(n => [n, n])], rmPick, v => { rmPick = v; render(); }, "RM"),
+      sel([["", "Every outcome"], ["Sold", "Sold"], ["Open", "Still open"], ["Lost", "Lost"], ["Not in panel", "Not in the panel"]], outPick, v => { outPick = v; render(); }, "Outcome"),
+      sel([["m", "Leads received in " + monthName(month)], ["all", "All months"]], allMonths ? "all" : "m", v => { allMonths = v === "all"; render(); }, "Period"));
+    c.append(bar, el("p", "lc-muted", (rmPick || "All RMs") + ": " + byRm.length + " lead" + (byRm.length === 1 ? "" : "s") + " · " + count("Sold") + " sold · " + count("Open") + " still open · " + count("Lost") + " lost" + (count("Not in panel") ? " · " + count("Not in panel") + " not in the panel" : "") + ". Pick an RM here or click one in the table above."));
+    const t = el("table"), head = el("tr");
+    ["Name", "ARN", "Mobile", "Lead received", "Source", "RM", "What happened", "Status / stage", "Next follow-up", "Last remark"].forEach(h => head.append(el("th", "", h)));
+    t.append(head);
+    mine.forEach(l => {
+      const tr = el("tr"), what = el("td"), tag = el("span", "lc-tag lc-" + l.outcome.split(" ")[0], l.outcome + (l.sale_date ? " " + l.sale_date : ""));
+      what.append(tag);
+      tr.append(el("td", "", l.name || "—"), el("td", "", l.arn || "—"), el("td", "", l.phone || "—"), el("td", "", l.lead_date), el("td", "", l.source + (l.channel && l.channel !== l.source ? " · " + l.channel : "")), el("td", "", l.rm), what,
+        el("td", "", [l.status, l.card_stage].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" · ") || "—"), el("td", "", l.next || "—"), el("td", "lc-wrap", l.remark || "—"));
+      t.append(tr);
+    });
+    if (!mine.length) { const tr = el("tr"), td = el("td", "lc-muted", "No leads for this choice."); td.colSpan = 10; tr.append(td); t.append(tr); }
+    c.append(t); overlay.append(c);
   }
   function spendForm(campaigns, redraw) {
     const f = el("form", "lc-bar"), left = el("div"), m = el("input"), p = el("select"), c = el("input"), s = el("input"), save = el("button", "", "Save spend"), msg = el("span", "lc-muted"), list = el("datalist");
