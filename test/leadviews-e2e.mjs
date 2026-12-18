@@ -17,11 +17,12 @@ globalThis.fetch = async input => {
   const p = new URL(typeof input === "string" || input instanceof URL ? String(input) : input.url).pathname;
   if (p === "/users/") return json({ users: [{ id: "u-admin", name: "Admin", email: "admin@sample.invalid", roles: { role: "admin" } }, { id: "u-rm1", name: "RM One", email: "rm1@sample.invalid", roles: { role: "user" } }, { id: "u-rm2", name: "RM Two", email: "rm2@sample.invalid", roles: { role: "user" } }] });
   if (p === "/opportunities/pipelines") return json({ pipelines: [{ id: PL, name: "Wylth Sales Pipeline – TEST (Chitra & Arpit)", stages: [{ id: "st1", name: "New lead", position: 0 }] }] });
-  if (p === "/opportunities/search") return json({ opportunities: opps, meta: { total: opps.length } });
+  if (p === "/opportunities/search") return json({ opportunities: opps.map(o => ({ ...o, source: o.status === "lost" ? "MFD pool" : "Facebook / Instagram" })), meta: { total: opps.length } });
+  if (p === "/forms/submissions") return json({ submissions: ["cs", "cl", "co"].map((c, i) => ({ id: "s" + i, formId: i ? "web1" : "fb-1", contactId: c, createdAt: "2026-12-01T06:00:00Z", name: "Lead " + c, others: {} })), meta: {} });
   return json({});
 };
 const kv = new Map([["cfg", JSON.stringify({ users: { "admin@sample.invalid": { role: "admin" } } })]]);
-const env = { GHL_SSO_KEY: "k", GHL_LOCATION_ID: LOC, GHL_API_TOKEN: "t", SNAP_STEP: "100",
+const env = { NO_MEMO: 1, GHL_SSO_KEY: "k", GHL_LOCATION_ID: LOC, GHL_API_TOKEN: "t", SNAP_STEP: "100",
   PANEL_KV: { async get(k, t) { const v = kv.get(k); return v == null ? null : t === "json" ? JSON.parse(v) : v; }, async put(k, v) { kv.set(k, v); }, async delete(k) { kv.delete(k); }, async list() { return { keys: [], list_complete: true }; }, async getWithMetadata(k) { return { value: kv.get(k) ?? null, metadata: null }; } } };
 const quiet = () => {};
 await sync(env, quiet); await sync(env, quiet);
@@ -37,6 +38,8 @@ const get = async (email, path) => {
 const a = await get("admin@sample.invalid", "/api/leadviews/assigned");
 assert.equal(a.status, 200, JSON.stringify(a.data));
 const by = Object.fromEntries(a.data.rows.map(r => [r.id, r]));
+assert.ok(!by.d1bbbbbbbbbb, "an uploaded lead with no form is not in New assigned");
+assert.equal(by.w1aaaaaaaaaa.source, "Meta Ads");
 assert.deepEqual([by.w1aaaaaaaaaa.status, by.l1cccccccccc.status, by.o1dddddddddd.status, by.w1aaaaaaaaaa.rm], ["Won", "Lost", "Open", "RM One"], "won / lost / open and RM names come through");
 assert.equal(by.w1aaaaaaaaaa.value, 11800);
 assert.equal(by.o1dddddddddd.stage, "New lead");

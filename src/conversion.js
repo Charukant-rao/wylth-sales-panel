@@ -80,7 +80,7 @@ export function formLeads(submissions) {
 }
 
 let FORMS_MEMO = { at: 0, v: null };
-async function loadSubmissions(env) {
+export async function loadSubmissions(env) {
   if (FORMS_MEMO.v && Date.now() - FORMS_MEMO.at < 300e3 && !env.NO_MEMO) return FORMS_MEMO.v;
   const all = [], end = new Date(Date.now() + 2 * 86400e3).toISOString().slice(0, 10);
   for (let page = 1; page <= 80; page++) {

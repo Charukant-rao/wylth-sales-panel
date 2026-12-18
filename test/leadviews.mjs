@@ -1,6 +1,13 @@
 // New assigned and Sold ↔ Leads views: assignment log, who sees what, won/lost split and the 4-field match. All data here is made up.
 import assert from "node:assert/strict";
-import { leadViewsRoute, updateLog, assignSync, matchPairs, assignedRows, nameKey, arnKey, phoneKey, emailKey, CLIENT_JS } from "../src/leadviews.js";
+import { leadViewsRoute, updateLog, assignSync, matchPairs, assignedRows, inboundSource, nameKey, arnKey, phoneKey, emailKey, CLIENT_JS } from "../src/leadviews.js";
+
+// ---- which leads count as social media / form ----
+assert.equal(inboundSource("Facebook / Instagram"), "Meta Ads");
+assert.equal(inboundSource("Meta Ad"), "Meta Ads");
+assert.equal(inboundSource("Website form"), "Web organic");
+assert.equal(inboundSource("Client Application"), "Web organic");
+for (const s of ["MFD pool", "Excel upload: Poorvi_leads_upload.xlsx", "AMFI Sync", "csv_import", "", "Sales Panel"]) assert.equal(inboundSource(s), "", s + " is not inbound");
 
 // ---- matching keys ----
 assert.equal(nameKey("Mr. Ravi  Kumar"), "ravi kumar");
@@ -51,12 +58,13 @@ const users = [{ id: "u1", name: "RM One", role: "rm" }, { id: "u2", name: "RM T
 const pipelines = [{ id: "pl", name: "Wylth Sales Pipeline – TEST", stages: [{ id: "s1", name: "New lead" }, { id: "s2", name: "Demo done" }] }];
 const L = (id, own, gs, extra = {}) => ({ id, cid: "c" + id, pl: "pl", own, rm: own, st: "s1", gs, name: "Client " + id, arn: "ARN-" + id, phone: "+9198000000" + id.slice(-2).padStart(2, "0"), email: id + "@sample.invalid", cat: "2026-12-01", ca: "2026-12-01T05:00:00Z", sold: gs === "won" ? { upfront: 11800, date: "2026-12-05" } : null, ...extra });
 const all = [
-  L("o1", "u1", "open", { src: "Meta Ads", city: "Pune" }), L("o2", "u2", "won"), L("o3", "u1", "lost"), L("o4", "", "open"),
+  L("o1", "u1", "open", { src: "Facebook / Instagram", city: "Pune" }), L("o2", "u2", "won", { src: "Website form" }), L("o3", "u1", "lost"), L("o4", "", "open"),
+  L("o7", "u1", "open", { src: "Excel upload: rm_leads.xlsx" }), L("o8", "u1", "open", { src: "MFD pool" }),
   // a lead that is the same person as sold o2 on all four fields
   L("o5", "u1", "open", { name: "Client o2", arn: "ARN-o2", phone: L("o2").phone, email: "o2@sample.invalid", cid: "cx" }),
   // same phone only
   L("o6", "u2", "open", { name: "Somebody Else", arn: "Somebody Else", email: "", phone: L("o2").phone })];
-all[1].arn = "ARN-90002"; all[4].arn = "ARN-90002";
+all.find(l => l.id === "o2").arn = "ARN-90002"; all.find(l => l.id === "o5").arn = "ARN-90002";
 kv.set("asglog", JSON.stringify({ v: 1, init: "2026-11-20T00:00:00Z", rows: { o1: ["u1", "2026-12-10T08:00:00Z", "u2", "open", ""], o3: ["u1", "2026-11-02T08:00:00Z", "", "lost", "2026-12-06T08:00:00Z"] } }));
 const scope = (me, leads) => me.role === "rm" ? leads.filter(l => l.own === me.id) : me.role === "lead" ? leads.filter(l => ["u1", "t1"].includes(l.own)) : leads;
 const panel = me => async path => {
@@ -65,19 +73,28 @@ const panel = me => async path => {
   return Response.json({ me, parts: 2, leads: n === 0 ? mine.slice(0, 3) : mine.slice(3), users, pipelines });
 };
 const call = async (me, path, token = "s") => {
-  const res = await leadViewsRoute({ PANEL_KV: store }, new URL("http://x" + path), "GET", { "x-panel-session": token }, panel(me));
+  const res = await leadViewsRoute({ PANEL_KV: store, NO_MEMO: 1, GHL_LOCATION_ID: "loc", GHL_API_TOKEN: "t" }, new URL("http://x" + path), "GET", { "x-panel-session": token }, panel(me));
   return { status: res.status, data: JSON.parse(res.body.toString()) };
 };
 assert.equal((await call({ id: "a", role: "admin" }, "/api/leadviews/assigned", "")).status, 401);
 assert.equal((await call(null, "/api/leadviews/assigned")).status, 401);
 assert.equal((await leadViewsRoute({ PANEL_KV: store }, new URL("http://x/api/leadviews/assigned"), "POST", { "x-panel-session": "s" }, panel({ id: "a", role: "admin" }))).status, 405);
 
-// an RM sees only their own leads
+// form submissions GHL returns (o3 and o5 sent a form; o8 was uploaded but its contact later sent a form, so it counts)
+const subs = [
+  { id: "f1", formId: "web1", contactId: "co3", createdAt: "2026-11-01T06:00:00Z", name: "Client o3", others: { eventData: { source: "Organic Search" } } },
+  { id: "f2", formId: "fb-1", contactId: "", email: "o2@sample.invalid", createdAt: "2026-11-05T06:00:00Z", name: "Client o2", others: { email: "o2@sample.invalid" } },
+  { id: "f3", formId: "web1", contactId: "co8", createdAt: "2026-12-02T06:00:00Z", name: "Client o8", others: { eventData: { source: "Direct traffic" } } }];
+globalThis.fetch = async u => String(u).includes("/forms/submissions") ? Response.json({ submissions: subs, meta: {} }) : Response.json({});
+
+// an RM sees only their own leads, and only social / form ones
 const rm = (await call({ id: "u1", role: "rm" }, "/api/leadviews/assigned")).data;
 assert.equal(rm.rmOnly, true);
-assert.deepEqual(rm.rows.map(x => x.id).sort(), ["o1", "o3", "o5"]);
+assert.deepEqual(rm.rows.map(x => x.id).sort(), ["o1", "o3", "o5", "o8"], "uploads (o7, plain o8 via pool) only count when the contact sent a form");
 const o1 = rm.rows.find(x => x.id === "o1"), o3 = rm.rows.find(x => x.id === "o3");
-assert.deepEqual([o1.assigned, o1.month, o1.kind, o1.from, o1.status, o1.source, o1.stage], ["2026-12-10", "2026-12", "Reassigned", "RM Two", "Open", "Meta Ads", "New lead"]);
+assert.deepEqual([o1.assigned, o1.month, o1.kind, o1.from, o1.status, o1.source, o1.channel, o1.stage], ["2026-12-10", "2026-12", "Reassigned", "RM Two", "Open", "Meta Ads", "Facebook / Instagram", "New lead"]);
+assert.deepEqual([o3.source, o3.came], ["Web organic", "2026-11-01"], "form lead: source from the form, with its date");
+assert.equal(rm.rows.find(x => x.id === "o5").source, "Meta Ads", "matched to the Meta form by email");
 assert.deepEqual([o3.assigned, o3.status, o3.closed], ["2026-11-02", "Lost", "2026-12-06"], "lost, with the day it was lost");
 assert.equal(rm.rows.find(x => x.id === "o5").assigned, "2026-12-01", "no log entry: assigned on = created on");
 assert.equal((await call({ id: "u1", role: "rm" }, "/api/leadviews/access")).data.canMatch, false);
@@ -101,7 +118,11 @@ assert.ok(!m.pairs.some(p => p.lead.id === p.sold.id));
 const tl = (await call({ id: "t1", role: "lead" }, "/api/leadviews/matches")).data;
 assert.ok(tl.pairs.every(p => p.lead.rm === "RM One"), "a team lead only sees their team");
 assert.equal(matchPairs({ users, pipelines }, [L("x1", "u1", "won"), L("x1", "u1", "open")]).pairs.length, 0, "a lead never matches itself");
-assert.equal(assignedRows({ me: { id: "u9", role: "rm" }, users, pipelines }, all, null).length, 0);
+assert.equal(assignedRows({ me: { id: "u9", role: "rm" }, users, pipelines }, all, null, []).length, 0);
+assert.deepEqual(assignedRows({ me: { id: "a", role: "admin" }, users, pipelines }, all, null, null).map(x => x.id).sort(), ["o1", "o2"], "without form data, GHL source alone decides");
+globalThis.fetch = async () => new Response("{}", { status: 403 });
+const noForms = (await call({ id: "a", role: "admin" }, "/api/leadviews/assigned")).data;
+assert.ok(noForms.formsNote && noForms.rows.map(x => x.id).sort().join() === "o1,o2", "GHL refusing forms falls back to the source");
 
 new Function(CLIENT_JS); // the page script parses
 const page = await leadViewsRoute({ PANEL_KV: store }, new URL("http://x/leadviews.js"), "GET", {}, panel(null));

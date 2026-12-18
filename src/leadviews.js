@@ -1,11 +1,13 @@
 // Two Sales Panel views that live beside worker.js and do not change it:
-// 1. "New assigned": the leads assigned to each RM, by month, split into Open / Won / Lost, with filters.
+// 1. "New assigned": the inbound leads (social media and form submissions, not uploads) assigned to each RM, by month, split into Open / Won / Lost, with filters.
 //    Each RM sees only their own; team leads see their team; admins and the sales head see everyone.
 // 2. "Sold ↔ Leads": leads still in the lead list that match a Sold client on name, ARN, email and phone.
 //    Admins, the sales head and team leads (their team only).
 // Leads, roles and visibility all come from the panel's own /api/snap, called with the viewer's session, so nobody
 // sees more here than in the panel. The 5-minute sync keeps an assignment log (who holds each lead, since when),
 // because GHL does not keep an "assigned on" date.
+
+import { formLeads, loadSubmissions } from "./conversion.js";
 
 const LOG_KEY = "asglog";
 const NEW_LEAD_WINDOW = 3 * 86400e3; // a lead first seen within 3 days of its creation counts as assigned when it was created
@@ -108,10 +110,27 @@ function lookups(first) {
 }
 
 // ---------- New assigned ----------
-export function assignedRows(first, leads, log, now = Date.now()) {
+// Only leads that came in from social media or a form count. A lead qualifies when its contact sent a GHL form
+// (website forms, Meta / Instagram lead forms, the chat widget: the same list as Lead conversion), or when GHL's
+// source on the opportunity names one of those channels. Excel / RM uploads, the MFD pool, AMFI Sync and CSV imports do not.
+const UPLOADED = /upload|import|pool|amfi|csv|excel|sync/i;
+const INBOUND = /facebook|instagram|\bmeta\b|\bfb\b|\big\b|social|form|client application|chat|widget|google ads|website|linkedin|whatsapp/i;
+export function inboundSource(src) {
+  const s = String(src || "");
+  if (!s || UPLOADED.test(s) || !INBOUND.test(s)) return "";
+  return /facebook|instagram|meta|\bfb\b|\big\b/i.test(s) ? "Meta Ads" : /google/i.test(s) ? "Google Ads" : /social|linkedin|whatsapp/i.test(s) ? "Social media" : "Web organic";
+}
+export function assignedRows(first, leads, log, forms, now = Date.now()) {
   const { name, stages, pipes, ownerOf } = lookups(first), me = first.me, rows = (log && log.rows) || {};
+  const byCid = new Map(), byEmail = new Map(), byPhone = new Map();
+  for (const f of forms || []) {
+    if (f.cid && !byCid.has(f.cid)) byCid.set(f.cid, f);
+    if (emailKey(f.email) && !byEmail.has(emailKey(f.email))) byEmail.set(emailKey(f.email), f);
+    if (phoneKey(f.phone) && !byPhone.has(phoneKey(f.phone))) byPhone.set(phoneKey(f.phone), f);
+  }
+  const formOf = l => byCid.get(l.cid) || byEmail.get(emailKey(l.email)) || byPhone.get(phoneKey(l.phone));
   const mine = me.role === "rm" && !me.alsoHead ? leads.filter(l => ownerOf(l) === me.id || l.own === me.id) : leads;
-  return mine.filter(l => ownerOf(l)).map(l => {
+  return mine.filter(l => ownerOf(l)).map(l => ({ l, f: formOf(l), s: inboundSource(l.src || l.source) })).filter(x => x.f || x.s).map(({ l, f, s }) => {
     const g = rows[l.id], created = l.ca || l.cat || "";
     const sameOwner = g && (g[0] === l.own || g[0] === ownerOf(l));
     const at = sameOwner && g[1] ? g[1] : created || new Date(now).toISOString();
@@ -119,7 +138,7 @@ export function assignedRows(first, leads, log, now = Date.now()) {
     const closed = b === "Won" ? (l.sold && l.sold.date) || (g && g[4]) || "" : b === "Lost" ? (g && g[4]) || "" : "";
     return {
       id: l.id, name: l.name || "", arn: arnKey(l.arn) ? String(l.arn) : "", phone: l.phone || "", email: l.email || "",
-      city: l.city || "", state: l.stateName || l.state || "", source: l.src || l.source || "",
+      city: l.city || "", state: l.stateName || l.state || "", source: f ? f.source : s, channel: f ? f.channel || "" : String(l.src || l.source || ""), came: f ? f.date : "",
       pipeline: pipes.get(l.pl) || "", stage: stages.get(l.st) || "", rm: name(ownerOf(l)), rmId: ownerOf(l),
       assigned: istDay(at), month: istDay(at).slice(0, 7), from: sameOwner && g[2] ? name(g[2]) : "", kind: sameOwner && g[2] ? "Reassigned" : "New",
       status: b, closed: istDay(closed) || String(closed).slice(0, 10), created: istDay(created) || String(l.cat || "").slice(0, 10),
@@ -168,9 +187,11 @@ export async function leadViewsRoute(env, u, method, headers, panelFetch) {
     if (u.pathname === "/api/leadviews/assigned") {
       const { first, leads } = await loadPanel(panelFetch, token, true);
       const log = await env.PANEL_KV.get(LOG_KEY, "json");
-      const rows = assignedRows(first, leads, log);
+      let forms = null, formsNote = "";
+      try { forms = formLeads(await loadSubmissions(env)); } catch (e) { formsNote = "Form submissions could not be read from GHL just now, so only GHL's lead source is used."; }
+      const rows = assignedRows(first, leads, log, forms);
       const rmOnly = first.me.role === "rm" && !first.me.alsoHead;
-      return out(200, { rows, rmOnly, logSince: (log && log.init) || "", today: istDay(Date.now()), at: new Date().toISOString() });
+      return out(200, { rows, rmOnly, formsNote, logSince: (log && log.init) || "", today: istDay(Date.now()), at: new Date().toISOString() });
     }
     if (u.pathname === "/api/leadviews/matches") {
       const { first, canMatch, leads } = await loadPanel(panelFetch, token, true);
@@ -213,12 +234,14 @@ function clientMain() {
   async function check() {
     try { acc = await api("/api/leadviews/access"); } catch (e) { return; }
     document.head.append(style());
-    install();
-    new MutationObserver(install).observe(document.body, { childList: true, subtree: true });
+    install(); count();
+    let busy = false;
+    new MutationObserver(() => { if (busy) return; busy = true; requestAnimationFrame(() => { try { install(); } finally { busy = false; } }); })
+      .observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["style"] });
   }
   function style() {
     return el("style", "", [
-      ".nv-tab{cursor:pointer}.nv-fab{position:fixed;left:16px;z-index:9000;background:#3b6fd8;color:#fff;border:0;border-radius:20px;padding:9px 14px;font:600 12px system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.2)}",
+      ".nv-tab{cursor:pointer}.nv-cta{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin:0 0 10px}.nv-cta:empty{display:none}.nv-cta>button{margin:0!important}@media (min-width:1000px){#strip{grid-template-columns:repeat(auto-fit,minmax(88px,1fr))!important}}",
       ".nv-view{position:fixed;left:0;right:0;bottom:0;z-index:9400;overflow:auto;background:#f7f9fb;color:#1f2937;font:13px system-ui,sans-serif;padding:16px 20px}",
       ".nv-view h2{font-size:19px;margin:0}.nv-view h3{font-size:14px;margin:0 0 8px}",
       ".nv-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:space-between;margin-bottom:12px}",
@@ -237,13 +260,62 @@ function clientMain() {
     ].join(""));
   }
   function tabBar() { return document.getElementById("tabs") || document.querySelector('[role="tablist"]'); }
+  // The panel's floating buttons (Claim by ARN, Updates, Fill missing cities, Import scorecard…) sit in a row at the
+  // top right, under "View as" / "My profile", instead of along the bottom; their pop-up panels open under that row.
+  let cta = null;
+  const mine = e => e.closest && e.closest(".nv-view,.nv-cta,.lc-view");
+  function ctas() {
+    const top = document.querySelector(".topbar");
+    if (!top) return;
+    if (!cta || !cta.isConnected) { cta = el("div", "nv-cta"); top.after(cta); }
+    for (const b of document.querySelectorAll("body > button")) {
+      if (mine(b) || getComputedStyle(b).position !== "fixed") continue;
+      b.dataset.nvCta = "1";
+      ["position", "left", "right", "bottom", "top", "transform", "box-shadow"].forEach(k => b.style.removeProperty(k));
+      b.style.setProperty("position", "static", "important"); b.style.setProperty("transform", "none", "important");
+      if (/fill missing cities/i.test(b.textContent || "")) cta.append(b); else cta.prepend(b);
+    }
+    for (const d of document.querySelectorAll("body > div")) {
+      if (mine(d) || d.classList.contains("nv-view") || d.dataset.nvPop === "1" || getComputedStyle(d).position !== "fixed" || !/bottom/.test(d.getAttribute("style") || "")) continue;
+      d.dataset.nvPop = "1";
+    }
+    const r = cta.getBoundingClientRect(), y = Math.max(8, Math.round(r.bottom + 6));
+    for (const d of document.querySelectorAll('[data-nv-pop="1"]')) {
+      if (d.style.display === "none" || (d.style.getPropertyValue("top") === y + "px" && d.style.getPropertyValue("bottom") === "auto")) continue;
+      [["bottom", "auto"], ["left", "auto"], ["right", "14px"], ["top", y + "px"]].forEach(([k, v]) => d.style.setProperty(k, v, "important"));
+    }
+  }
+  // "New assigned" is a card at the end of the status row on Leads (a tab where there is no status row)
+  let chipN = "";
+  function chip() {
+    const strip = document.getElementById("strip");
+    if (!strip) return false;
+    let c = strip.querySelector(".nv-chip-card");
+    if (!c) {
+      c = el("button", "chip nv-chip-card"); c.type = "button"; c.setAttribute("aria-pressed", "false");
+      c.title = "Social media and form leads assigned this month (uploads left out). Click to see them by RM, won and lost.";
+      const bar = el("span", "bar"); bar.style.setProperty("--c", "#0e9f8e"); bar.style.background = "#0e9f8e";
+      c.append(bar, el("span", "n", chipN || "…"), el("span", "l", "New assigned"));
+      c.onclick = e => { e.stopPropagation(); open("assigned"); };
+      strip.append(c);
+    } else if (c.querySelector(".n").textContent !== (chipN || "…")) c.querySelector(".n").textContent = chipN || "…";
+    return true;
+  }
+  async function count() {
+    try {
+      A = await api("/api/leadviews/assigned"); A.loaded = Date.now();
+      chipN = A.rows.filter(r => r.month === A.today.slice(0, 7)).length.toLocaleString("en-IN"); chip();
+    } catch (e) { chipN = "—"; chip(); }
+  }
   function install() {
-    const want = [["New assigned", "assigned"]].concat(acc.canMatch ? [["Sold ↔ Leads", "matches"]] : []);
+    ctas();
+    const strip = chip();
+    const want = (strip ? [] : [["New assigned", "assigned"]]).concat(acc.canMatch ? [["Sold ↔ Leads", "matches"]] : []);
     const bar = tabBar();
     if (bar) {
-      if (tabs.length && tabs.every(t => t.isConnected && t.parentNode === bar)) return;
+      if (tabs.length === want.length && tabs.every(t => t.isConnected && t.parentNode === bar)) return;
       tabs.forEach(t => t.remove());
-      const sample = bar.querySelector('[role="tab"]');
+      const sample = bar.querySelector('[role="tab"]:not(.nv-tab)');
       tabs = want.map(([label, key]) => {
         const b = el("button", (sample ? sample.className + " " : "") + "nv-tab", label);
         b.type = "button"; b.setAttribute("role", "tab"); b.dataset.nv = key; b.setAttribute("aria-selected", String(which === key && !!view && view.style.display !== "none"));
@@ -252,10 +324,10 @@ function clientMain() {
       });
       bar.append(...tabs);
       if (!bar.dataset.nvWatch) { bar.dataset.nvWatch = "1"; bar.addEventListener("click", e => { if (!e.target.closest || !e.target.closest(".nv-tab")) close(); }, true); }
-    } else if (!tabs.length || !tabs[0].isConnected) {
+    } else if (tabs.length !== want.length || (tabs[0] && !tabs[0].isConnected)) {
       tabs.forEach(t => t.remove());
-      tabs = want.map(([label, key], i) => { const b = el("button", "nv-fab nv-tab", label); b.type = "button"; b.style.bottom = (16 + i * 44) + "px"; b.onclick = () => open(key); return b; });
-      document.body.append(...tabs);
+      tabs = want.map(([label, key]) => { const b = el("button", "nv-tab", label); b.type = "button"; b.onclick = () => open(key); return b; });
+      (cta || document.body).append(...tabs);
     }
   }
   function mark() { tabs.forEach(t => t.setAttribute("aria-selected", String(!!view && view.style.display !== "none" && t.dataset.nv === which))); }
@@ -276,7 +348,7 @@ function clientMain() {
     const title = key === "assigned" ? "New assigned leads" : "Sold ↔ Leads";
     view.replaceChildren(head(title), el("p", "nv-muted", "Loading…"));
     try {
-      if (key === "assigned") { A = await api("/api/leadviews/assigned"); if (!st.month && !st.from) st.month = A.today.slice(0, 7); renderA(); }
+      if (key === "assigned") { if (!A || !A.loaded || Date.now() - A.loaded > 300e3) { A = await api("/api/leadviews/assigned"); A.loaded = Date.now(); } if (!st.month && !st.from) st.month = A.today.slice(0, 7); renderA(); }
       else { M = await api("/api/leadviews/matches"); renderM(); }
     } catch (e) { view.replaceChildren(head(title), el("p", "", e.message)); }
   }
@@ -326,7 +398,7 @@ function clientMain() {
       (!st.rm || r.rmId === st.rm) && (skip.includes("status") || st.status === "All" || r.status === st.status) &&
       (!st.stage || r.stage === st.stage) && (!st.source || r.source === st.source) && (!st.pipeline || r.pipeline === st.pipeline) &&
       (!st.city || r.city === st.city) && (!st.kind || r.kind === st.kind) &&
-      (!q || [r.name, r.arn, r.phone, r.email, r.city, r.remark].some(v => String(v).toLowerCase().includes(q))));
+      (!q || [r.name, r.arn, r.phone, r.email, r.city, r.channel, r.remark].some(v => String(v).toLowerCase().includes(q))));
   }
   function renderA() {
     const top = view.scrollTop, rows = A.rows, redraw = k => v => { st[k] = v; st.limit = 300; renderA(); };
@@ -350,6 +422,7 @@ function clientMain() {
 
     const base = filtered("status"), cnt = s => base.filter(r => r.status === s).length;
     const won = cnt("Won"), lost = cnt("Lost"), openN = cnt("Open");
+    view.append(el("p", "nv-muted", "Only leads that came in from social media or a form submission. Uploaded leads (Excel / RM uploads, MFD pool, AMFI Sync) are left out." + (A.formsNote ? " " + A.formsNote : "")));
     const kp = el("div", "nv-kpis");
     [["Assigned", base.length, "", "All"], ["Open", openN, "open", "Open"], ["Won", won, "won", "Won"], ["Lost", lost, "lost", "Lost"], ["Win rate (won ÷ closed)", pct(won, won + lost), "", ""], ["Conversion (won ÷ assigned)", pct(won, base.length), "", ""]].forEach(([k, v, c, s]) => {
       const d = el("div", "nv-card " + c); d.append(el("div", "nv-muted", k), el("div", "nv-num", String(v)));
@@ -371,10 +444,10 @@ function clientMain() {
 
     const list = filtered(), key = st.sort, dir = st.dir;
     list.sort((a, b) => (typeof a[key] === "number" ? a[key] - b[key] : String(a[key]).localeCompare(String(b[key]))) * dir || b.assigned.localeCompare(a.assigned));
-    const heads = ["Name", "ARN", "Mobile", "Email", "City", "Source", "Stage", "RM", "Assigned on", "Reassigned from", "Result", "Won / lost on", "Value"];
-    const keys = ["name", "arn", "phone", "email", "city", "source", "stage", "rm", "assigned", "from", "status", "closed", "value"];
+    const heads = ["Name", "ARN", "Mobile", "Email", "City", "Source", "Came in via", "Form date", "Stage", "RM", "Assigned on", "Reassigned from", "Result", "Won / lost on", "Value"];
+    const keys = ["name", "arn", "phone", "email", "city", "source", "channel", "came", "stage", "rm", "assigned", "from", "status", "closed", "value"];
     const c = card("Leads (" + list.length + ")", A.logSince ? "Assigned on: the day the lead reached this RM. Leads assigned before " + new Date(A.logSince).toLocaleDateString("en-GB") + " show the day the lead was created." : "");
-    table(c, heads, list.slice(0, st.limit).map(r => ({ cells: [r.name, r.arn, r.phone, r.email, r.city, r.source, r.stage, r.rm, r.assigned, r.from, pill(r.status), r.closed, inr(r.value)] })), { num: [12], sortKeys: keys });
+    table(c, heads, list.slice(0, st.limit).map(r => ({ cells: [r.name, r.arn, r.phone, r.email, r.city, r.source, r.channel, r.came, r.stage, r.rm, r.assigned, r.from, pill(r.status), r.closed, inr(r.value)] })), { num: [14], sortKeys: keys });
     if (list.length > st.limit) { const more = el("button", "", "Show more (" + (list.length - st.limit) + " left)"); more.type = "button"; more.onclick = () => { st.limit += 500; renderA(); }; c.append(more); }
     view.append(c);
     exp.onclick = () => csv("new-assigned-leads.csv", heads.concat("Pipeline", "Assignment", "Created", "Remark"), list.map(r => keys.map(k => r[k]).concat(r.pipeline, r.kind, r.created, r.remark)));
