@@ -46,7 +46,7 @@ Azure tweaks inside `src/worker.js`: the snapshot page count reads `SNAP_STEP` f
 
 `src/leadviews.js` (beside `worker.js`, which it does not change) adds two tabs to the Sales Panel's tab bar. Both read leads through the panel's own `/api/snap` with the viewer's session, so nobody sees more than in the panel.
 
-- **New assigned**: the leads assigned to each RM, by the month they were assigned, split into Open / Won / Lost, with win rate and conversion. An RM sees only their own; a team lead their team; admins and the sales head everyone. Filters: month or date range, RM, result, stage, source, pipeline, city, new vs reassigned, search; plus By RM and Month by month tables and CSV export.
+- **New assigned** (a card at the end of the status row on Leads): the social media and form leads (GHL form submissions, incl. Meta / Instagram lead forms and the chat widget; uploads left out) assigned to each RM, by the month they were assigned, split into Open / Won / Lost, with win rate and conversion. An RM sees only their own; a team lead their team; admins and the sales head everyone. Filters: month or date range, RM, result, stage, source, pipeline, city, new vs reassigned, search; plus By RM and Month by month tables and CSV export.
 - **Sold ↔ Leads** (admins, sales head, team leads): leads still in the lead list (open or lost) that match a Sold client on name, ARN, email and phone (last 10 digits). Default shows those where all 4 match; 3, 2 or any 1 can be picked. Blank values never match, and an opportunity named after the person is not taken as an ARN.
 - **Assigned on**: GHL has no assignment date, so the 5-minute sync keeps an assignment log in the `asglog` key (owner, since when, previous owner, won/lost date). Leads held before the log started show their created date. `/api/leadviews/*` is read-only.
 
@@ -66,3 +66,5 @@ npm ci
 npx azurite-blob --silent --location /tmp/azdata --blobPort 10000 &
 npm test
 ```
+
+The same script moves the panel's floating buttons (Claim by ARN, Updates, Fill missing cities, Import scorecard) into a row at the top right under "View as" / "My profile", with Fill missing cities in the corner; their pop-up panels open under that row.
