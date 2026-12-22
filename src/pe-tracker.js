@@ -12,11 +12,11 @@ let cache = { at: 0, map: null, err: null };
 
 export const normArn = v => String(v ?? "").replace(/\D/g, "").replace(/^0+/, "");
 const clean = v => { const s = String(v ?? "").trim(); return s === "0" ? "" : s; };
-const unxml = s => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+export const unxml = s => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'")
   .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16))).replace(/&amp;/g, "&");
 
 // ---- zip ----
-function unzip(buf, wanted) {
+export function unzip(buf, wanted) {
   let eocd = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 66000); i--) if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
   if (eocd < 0) throw new Error("tracker is not an .xlsx file");
@@ -34,7 +34,7 @@ function unzip(buf, wanted) {
   return out;
 }
 
-const colIndex = ref => { let n = 0; for (const ch of ref.replace(/\d+$/, "")) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
+export const colIndex = ref => { let n = 0; for (const ch of ref.replace(/\d+$/, "")) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
 
 export function parseTracker(buf) {
   const meta = unzip(buf, n => n === "xl/workbook.xml" || n === "xl/_rels/workbook.xml.rels" || n === "xl/sharedStrings.xml");

@@ -90,7 +90,7 @@ async function panelSnap(panelFetch, token, part) {
   if (!r.ok) throw new HttpError(r.status, j.error || "Could not read the panel data.");
   return j;
 }
-async function loadPanel(panelFetch, token, all) {
+export async function loadPanel(panelFetch, token, all) {
   if (!token) throw new HttpError(401, "Open the panel from the GHL left menu to sign in.");
   const first = await panelSnap(panelFetch, token, 0);
   if (!first.me || !Array.isArray(first.leads)) throw new HttpError(503, "The panel is still loading leads. Try again in a few minutes.");

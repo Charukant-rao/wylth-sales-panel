@@ -11,6 +11,7 @@ import { syncDistributors } from "./distributors.js";
 import { conversionRoute } from "./conversion.js";
 import { mobileRoute, MOBILE_HEAD } from "./mobile.js";
 import { leadViewsRoute, assignSync } from "./leadviews.js";
+import { clientBaseRoute } from "./clientbase.js";
 
 export function blobStore(container) {
   const name = k => encodeURIComponent(k);
@@ -88,6 +89,10 @@ export async function handle(env, method, url, headers, bodyBuf) {
     const panelFetch = (path, opts) => worker.fetch(new Request(u.origin + path, opts), env, { waitUntil() {}, passThroughOnException() {} });
     return zip(headers, await leadViewsRoute(env, u, method, headers, panelFetch));
   }
+  if (u.pathname === "/clientbase.js" || u.pathname.startsWith("/api/clientbase/")) { // Existing users (SRM Master File) tab and Sold list status filter
+    const panelFetch = (path, opts) => worker.fetch(new Request(u.origin + path, opts), env, { waitUntil() {}, passThroughOnException() {} });
+    return zip(headers, await clientBaseRoute(env, u, method, headers, bodyBuf, panelFetch));
+  }
   const init = { method, headers };
   if (!["GET", "HEAD"].includes(method) && bodyBuf && bodyBuf.length) init.body = bodyBuf;
   const r = await worker.fetch(new Request(url, init), env, { waitUntil() {}, passThroughOnException() {} });
@@ -95,7 +100,7 @@ export async function handle(env, method, url, headers, bodyBuf) {
   const out = {}; r.headers.forEach((v, k) => { out[k] = v; });
   // the Sales Panel page also gets the phone app tags, and loads the Lead conversion and New assigned scripts (before the panel's own scripts)
   if (method === "GET" && u.pathname === "/" && r.status === 200 && /text\/html/.test(out["content-type"] || "")) {
-    body = Buffer.from(body.toString("utf8").replace(/^(\s*<!doctype[^>]*>)?/i, m => m + MOBILE_HEAD + '<script src="/conversion.js"></script><script src="/leadviews.js"></script>'));
+    body = Buffer.from(body.toString("utf8").replace(/^(\s*<!doctype[^>]*>)?/i, m => m + MOBILE_HEAD + '<script src="/conversion.js"></script><script src="/leadviews.js"></script><script src="/clientbase.js"></script>'));
     delete out["content-length"];
   }
   return zip(headers, { status: r.status, headers: out, body });
