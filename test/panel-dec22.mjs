@@ -9,7 +9,8 @@ const { makeEnv, handle } = await import(repo + "/src/core.js");
 
 const LOC = "loc1", PL = "pl-sales";
 let tasks = [];
-const opps = [{ id: "o-1", name: "ARN-111", pipelineId: PL, pipelineStageId: "s1", status: "open", contactId: "c-1", assignedTo: "u-rm1", locationId: LOC }];
+const opps = [{ id: "o-1", name: "ARN-111", pipelineId: PL, pipelineStageId: "s1", status: "open", contactId: "c-1", assignedTo: "u-rm1", locationId: LOC },
+  { id: "o-2", name: "ARN-153821", pipelineId: PL, pipelineStageId: "s1", status: "won", monetaryValue: 97348, contactId: "c-1", assignedTo: "u-rm1", locationId: LOC }];
 const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json" } });
 globalThis.fetch = async (input, init = {}) => {
   const u = new URL(typeof input === "string" || input instanceof URL ? String(input) : input.url), m = (init.method || "GET").toUpperCase();
@@ -49,6 +50,19 @@ r = await act({ action: "futime" });
 ok(!r.body.map["o-1"], "cleared time is gone from the map");
 r = await act({ action: "followup", id: "o-1", date: "2026-12-24", time: "25:99" });
 ok(r.status === 200 && !r.body.time, "a bad time is ignored, not saved");
+
+// payments: client sold earlier with no payment record; 50,000 at sale, balance now
+const pay = async () => { for (const [k, v] of kv) if (/pay/i.test(k) && v && v.includes("o-2")) return JSON.parse(v)["o-2"]; return null; };
+r = await act({ action: "payadd", id: "o-2", before: 50000, saleOn: "2026-10-15", amount: 0, on: "2026-12-22" });
+ok(r.status === 200 && r.body.pay && r.body.pay.paid === 50000 && r.body.pay.hist.length === 1 && r.body.pay.hist[0].d === "2026-10-15", "first record: 50,000 received at the sale in October", JSON.stringify(r.body).slice(0, 300));
+ok(r.body.pay && r.body.pay.sched.length === 1 && r.body.pay.sched[0].a === 47348, "the balance of 47,348 is due", JSON.stringify(r.body.pay && r.body.pay.sched));
+r = await act({ action: "payadd", id: "o-2", amount: 47348, on: "2026-12-20", note: "Balance by NEFT" });
+ok(r.status === 200 && r.body.pay.paid === 97348 && r.body.pay.hist.length === 2 && r.body.pay.hist[1].d === "2026-12-20" && !r.body.pay.sched.length, "balance received in December: paid in full, two dated payments", JSON.stringify(r.body).slice(0, 300));
+ok(/Payment received: .*47,348/.test(r.body.remark || ""), "the payment is noted on the client", r.body.remark);
+r = await act({ action: "payadd", id: "o-2", amount: 1000, on: "2026-12-21" });
+ok(r.status === 400, "a payment above the total is refused", JSON.stringify(r.body));
+r = await act({ action: "payadd", id: "o-2", amount: 0 });
+ok(r.status === 400, "an empty payment is refused");
 
 // page scripts still compile, and carry the new rules
 const pkv = { async get() { return null; }, async getWithMetadata() { return { value: null, metadata: null }; }, async put() {}, async delete() {} };
