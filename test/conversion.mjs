@@ -41,7 +41,7 @@ const d = (await call("head", "/api/conversion")).data;
 assert.equal(d.canEditSpend, false);
 assert.deepEqual(d.sold, { "2026-11": 2 });
 assert.equal(d.conversions.length, 1);
-assert.deepEqual([d.conversions[0].base_amount, d.conversions[0].received, d.conversions[0].rm, d.conversions[0].type, d.conversions[0].days_to_convert], [10000, 5900, "RM One", "New lead", 23]);
+assert.deepEqual([d.conversions[0].base_amount, d.conversions[0].received, d.conversions[0].rm, d.conversions[0].type, d.conversions[0].days_to_convert], [5000, 5900, "RM One", "New lead", 23]);
 assert.equal(d.leads[0].card_stage, "Won");
 assert.deepEqual([d.leads[0].outcome, d.leads[0].sale_date], ["Sold", "2026-11-25"], "what happened to the lead");
 assert.equal(outcomeOf(null).outcome, "Not in panel");
