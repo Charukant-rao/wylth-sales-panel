@@ -241,7 +241,10 @@ function clientMain() {
   }
   function style() {
     return el("style", "", [
-      ".nv-tab{cursor:pointer}.nv-cta{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin:0 0 10px}.nv-cta:empty{display:none}.nv-cta>button{margin:0!important}@media (min-width:1000px){#strip{grid-template-columns:repeat(auto-fit,minmax(88px,1fr))!important}}",
+      ".nv-tab{cursor:pointer}.nv-cta{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin:0 0 10px}.nv-cta:empty{display:none}.nv-cta>button{margin:0!important;z-index:auto!important}"+
+      // every main tab stays visible: the bar wraps to a second line instead of scrolling sideways
+      "#tabs,.tabs{flex-wrap:wrap!important;overflow-x:visible!important;row-gap:2px}#tabs.nv-on>[role=tab][aria-selected=true]:not(.nv-tab){border-bottom-color:transparent!important;box-shadow:none!important;color:inherit!important}"+
+      "@media (min-width:1000px){#strip{grid-template-columns:repeat(auto-fit,minmax(88px,1fr))!important}}",
       ".nv-view{position:fixed;left:0;right:0;bottom:0;z-index:9400;overflow:auto;background:#f7f9fb;color:#1f2937;font:13px system-ui,sans-serif;padding:16px 20px}",
       ".nv-view h2{font-size:19px;margin:0}.nv-view h3{font-size:14px;margin:0 0 8px}",
       ".nv-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:space-between;margin-bottom:12px}",
@@ -330,7 +333,7 @@ function clientMain() {
       (cta || document.body).append(...tabs);
     }
   }
-  function mark() { tabs.forEach(t => t.setAttribute("aria-selected", String(!!view && view.style.display !== "none" && t.dataset.nv === which))); }
+  function mark() { const on = !!view && view.style.display !== "none"; tabs.forEach(t => t.setAttribute("aria-selected", String(on && t.dataset.nv === which))); const bar = tabBar(); bar && bar.classList.toggle("nv-on", on); }
   function close() { if (view && view.style.display !== "none") { view.style.display = "none"; mark(); } }
   function place() {
     const bar = tabBar(), r = bar && bar.getBoundingClientRect();
