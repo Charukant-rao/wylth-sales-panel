@@ -82,4 +82,20 @@ ok(html.includes("sales>=INC.R.q*sal*3") && html.includes("qq=sales*3>=R.q*sal*3
 ok(html.includes("ysal=ctc/12*worked,mult=ysal?o.sales/ysal:0"), "annual target adds up the monthly targets for the months worked");
 ok(html.includes('id="newNoteFuT"') && html.includes('id="lpNoteFuT"') && html.includes('id="fuTime"'), "time boxes in both remark boxes and the follow-up box");
 ok(html.indexOf('id="newNoteFu"') < html.indexOf('<textarea id="newNote"'), "next follow-up sits above the remark box");
+{
+  const h = html.match(/function payParts\(l\)\{[^]*?function soldNetP\(l,pred\)\{[^}]*\}/);
+  ok(!!h, "payment-date helper is in the page");
+  if (h) {
+    const f = new Function(h[0] + ";return {payParts,soldNetP}")();
+    const mg = { sold: { date: "2026-10-15", upfront: 97348 }, prec: { paid: 97348, hist: [{ d: "2026-10-15", a: 50000 }, { d: "2026-12-20", a: 47348 }] } };
+    ok(f.soldNetP(mg, d => d.slice(0, 7) === "2026-12") === 40125 && f.soldNetP(mg, d => d.slice(0, 7) === "2026-10") === 42373, "balance counts as December sales, first part as October");
+    ok(f.soldNetP({ sold: { date: "2026-10-15", upfront: 11800 }, prec: null }, d => d.slice(0, 7) === "2026-10") === 10000, "no payment record: whole amount in the sale month");
+  }
+  ok(html.includes("data-pasave") && html.includes(">Cross-sell</button>"), "Sold list has Add payment and Cross-sell buttons");
+  ok(html.includes('u.role==="lead"||u.alsoHead'), "the sales head can be picked as a client's RM");
+  ok(html.includes("recon:viewRecon") && html.includes('"incentive","recon","calls"'), "Reconcile tab is under Performance");
+  ok(html.includes('"Revenue this month (received, excl. GST)"'), "Today revenue card reads the Sold list, not the stale MIS");
+  const lv = await (await import("node:fs/promises")).readFile(new URL("../src/leadviews.js", import.meta.url), "utf8");
+  ok(lv.includes("#tabs,.tabs{flex-wrap:wrap!important") && lv.includes("z-index:auto!important"), "tabs wrap and header buttons stay under pop-ups");
+}
 console.log(pass + " passed, " + fail + " failed"); process.exit(fail ? 1 : 0);
