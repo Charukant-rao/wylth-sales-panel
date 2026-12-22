@@ -136,8 +136,10 @@ export function build(leads, snapLeads, quotes, pays, users, stages) {
     const upfront = Number(c.sold.upfront) || 0, p = (pays || {})[c.id];
     const key = month + "|" + (lead.cid || lead.email || lead.phone);
     const row = conv.get(key) || { sale_month: month, client: c.name || lead.name, source: lead.source, channel: lead.channel, type: "", cid: lead.cid, lead_at: lead.at, lead_date: lead.date, sale_date: saleDate, rm: userName.get(c.own) || "Not assigned", base_amount: 0, received: 0 };
-    row.base_amount = round(row.base_amount + baseOf((quotes || {})[c.id], upfront));
-    row.received = round(row.received + (p && p.paid != null ? Number(p.paid) || 0 : upfront));
+    // sales figure = amount received with the 18% GST taken out (Arpit, 22 Dec 2026)
+    const rec = p && p.paid != null ? Number(p.paid) || 0 : upfront;
+    row.base_amount = round(row.base_amount + Math.round(rec / (1 + GST)));
+    row.received = round(row.received + rec);
     if (saleDate < row.sale_date) row.sale_date = saleDate;
     conv.set(key, row);
   }
@@ -423,7 +425,7 @@ function clientMain() {
       "Meta Ads: Facebook lead forms, and website forms tagged as coming from Meta. Google Ads: forms with a Google click id. Web organic: all other website forms and the chat widget.",
       "Converted: a lead whose client is Sold in the panel, matched by contact, email or phone. October 2026 sales are not matched because they were bulk imported.",
       "New lead means the form created the contact; Existing contact means they were already in GHL.",
-      "Before GST: the latest quotation after discount, or the upfront amount without GST. Received: the payment recorded in the panel, or the upfront amount.",
+      "Before GST: the amount received with the 18% GST taken out (received / 1.18). Received: the payment recorded in the panel, or the upfront amount.",
       "Conversion rate: the share of the month's leads that have bought so far. ROI: (ad sales before GST minus spend) divided by spend."
     ].join(" "));
     window.scrollTo(0, top);

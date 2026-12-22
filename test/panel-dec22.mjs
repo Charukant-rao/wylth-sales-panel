@@ -1,0 +1,71 @@
+// 22 Dec 2026 changes: sales = amount received without GST, follow-up date + time, quarterly / yearly incentive
+// targets on quarterly / yearly salary. All data here is made up.
+// Run: node test/panel-dec22.mjs
+import vm from "node:vm";
+const repo = new URL("..", import.meta.url).href.replace(/\/$/, "");
+const worker = (await import(repo + "/src/worker.js?" + Date.now())).default;
+const { panelSession } = await import(repo + "/src/ms-auth.js");
+const { makeEnv, handle } = await import(repo + "/src/core.js");
+
+const LOC = "loc1", PL = "pl-sales";
+let tasks = [];
+const opps = [{ id: "o-1", name: "ARN-111", pipelineId: PL, pipelineStageId: "s1", status: "open", contactId: "c-1", assignedTo: "u-rm1", locationId: LOC }];
+const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json" } });
+globalThis.fetch = async (input, init = {}) => {
+  const u = new URL(typeof input === "string" || input instanceof URL ? String(input) : input.url), m = (init.method || "GET").toUpperCase();
+  const body = init.body ? JSON.parse(init.body) : null, p = u.pathname;
+  if (p === "/users/") return json({ users: [
+    { id: "u-admin", name: "Admin", email: "admin@example.com" },
+    { id: "u-rm1", name: "RM One", email: "rm1@example.com" }] });
+  if (p === "/opportunities/pipelines") return json({ pipelines: [{ id: PL, name: "Wylth Sales Pipeline \u2013 TEST (Chitra & Arpit)", stages: [{ id: "s1", name: "Fresh prospect", position: 0 }] }] });
+  if (/\/contacts\/[^/]+\/tasks$/.test(p)) { if (m === "POST") { tasks.push(body); return json({ task: { id: "t" + tasks.length, ...body } }); } return json({ tasks: [] }); }
+  if (/\/contacts\/[^/]+\/notes$/.test(p)) return json(m === "GET" ? { notes: [] } : { note: { id: "n1" } });
+  if (/^\/contacts\/[^/]+$/.test(p)) return json({ contact: { id: "c-1", name: "Sample Partner" } });
+  if (/^\/opportunities\/[^/]+$/.test(p)) {
+    const o = opps.find(x => x.id === p.split("/")[2]);
+    return json({ opportunity: o ? { ...o, contact: { id: "c-1", name: "Sample Partner" } } : {} });
+  }
+  return json({});
+};
+const kv = new Map(); const env = { GHL_SSO_KEY: "k", GHL_LOCATION_ID: LOC, GHL_API_TOKEN: "t",
+  PANEL_KV: { async get(k, t) { const v = kv.get(k); return v == null ? null : t === "json" ? JSON.parse(v) : v; }, async put(k, v) { kv.set(k, v); }, async delete(k) { kv.delete(k); }, async list() { return { keys: [], list_complete: true }; }, async getWithMetadata(k) { return { value: kv.get(k) ?? null, metadata: null }; } } };
+const tok = await panelSession(env, { app: "sales", sub: "u-rm1", email: "rm1@example.com", name: "RM One" });
+async function act(body) {
+  const r = await worker.fetch(new Request("https://p/api/action", { method: "POST", headers: { "content-type": "application/json", "X-Panel-Session": tok }, body: JSON.stringify(body) }), env, { waitUntil() {} });
+  return { status: r.status, body: await r.json().catch(() => ({})) };
+}
+let pass = 0, fail = 0; const ok = (c, msg, x = "") => { c ? pass++ : fail++; console.log((c ? "PASS " : "FAIL ") + msg + (x ? "  [" + x + "]" : "")); };
+
+// follow-up with a time
+let r = await act({ action: "followup", id: "o-1", date: "2026-12-23", time: "09:30", note: "Call before the market opens" });
+ok(r.status === 200 && r.body.next === "2026-12-23" && r.body.time === "09:30", "follow-up saved with date and time", JSON.stringify(r.body).slice(0, 200));
+ok(tasks.length === 1 && tasks[0].dueDate === "2026-12-23T04:00:00.000Z", "GHL task is due at 9:30 am IST", tasks[0] && tasks[0].dueDate);
+ok(/at 9:30 am/.test(r.body.remark || ""), "the remark says the time", r.body.remark);
+r = await act({ action: "futime" });
+ok(r.status === 200 && r.body.map["o-1"] && r.body.map["o-1"].t === "09:30" && r.body.map["o-1"].d === "2026-12-23", "the panel can read the follow-up times", JSON.stringify(r.body));
+r = await act({ action: "followup", id: "o-1", date: "2026-12-24", note: "" });
+ok(r.status === 200 && !r.body.time && tasks[1].dueDate === "2026-12-24T04:30:00.000Z", "no time: task at the old 10 am default and the time is cleared", tasks[1] && tasks[1].dueDate);
+r = await act({ action: "futime" });
+ok(!r.body.map["o-1"], "cleared time is gone from the map");
+r = await act({ action: "followup", id: "o-1", date: "2026-12-24", time: "25:99" });
+ok(r.status === 200 && !r.body.time, "a bad time is ignored, not saved");
+
+// page scripts still compile, and carry the new rules
+const pkv = { async get() { return null; }, async getWithMetadata() { return { value: null, metadata: null }; }, async put() {}, async delete() {} };
+const page = await handle(makeEnv(pkv), "GET", "https://example.azurewebsites.net/", new Headers(), null);
+const html = page.body.toString("utf8"), scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(x => x[1]);
+let compiled = true; for (const s of scripts) { try { new vm.Script(s); } catch (e) { compiled = false; console.log(e.message); } }
+ok(scripts.length > 0 && compiled, "page scripts compile (" + scripts.length + ")");
+const fnSrc = html.match(/function soldRecv\(l\)\{[^]*?function soldNet\(l\)\{[^}]*\}/);
+ok(!!fnSrc, "sales helper is in the page");
+if (fnSrc) {
+  const f = new Function(fnSrc[0] + ";return {soldRecv,soldNet}")();
+  ok(f.soldNet({ sold: { upfront: 118000 }, prec: { paid: 94400 } }) === 80000, "received 94,400 incl. GST counts as 80,000 sales");
+  ok(f.soldNet({ sold: { upfront: 118000 }, prec: null }) === 100000, "no payment record: the upfront amount, GST taken out");
+  ok(f.soldRecv({ sold: { upfront: 118000 }, prec: { paid: 0 } }) === 0, "nothing received yet counts as 0");
+}
+ok(html.includes("sales>=INC.R.q*sal*3") && html.includes("qq=sales*3>=R.q*sal*3"), "quarterly bonus target is the multiple of the quarterly salary");
+ok(html.includes("ysal=ctc/12*worked,mult=ysal?o.sales/ysal:0"), "annual target adds up the monthly targets for the months worked");
+ok(html.includes('id="newNoteFuT"') && html.includes('id="lpNoteFuT"') && html.includes('id="fuTime"'), "time boxes in both remark boxes and the follow-up box");
+ok(html.indexOf('id="newNoteFu"') < html.indexOf('<textarea id="newNote"'), "next follow-up sits above the remark box");
+console.log(pass + " passed, " + fail + " failed"); process.exit(fail ? 1 : 0);
