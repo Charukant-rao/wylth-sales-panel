@@ -36,7 +36,9 @@ def first(name):
 
 def main(src, out):
     html = open(src, encoding="utf-8").read()
-    st = re.search(r'last updated\s+(\d{1,2})\s+([A-Z][a-z]{2}),?\s*(\d{1,2}:\d{2})\s*IST', html)
+    # The dashboard now keeps its date in `const LAST_UPD='22 Dec, 10:15 IST'`; older copies said "last updated 9 Dec, 09:47 IST"
+    stamp = r'(\d{1,2})\s+([A-Z][a-z]{2}),?\s*(\d{1,2}:\d{2})\s*IST'
+    st = re.search(r"const\s+LAST_UPD\s*=\s*['\"]" + stamp, html) or re.search(r'last updated\s+' + stamp, html)
     if not st:
         raise SystemExit("Could not find the 'last updated' stamp in the dashboard.")
     ist = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=5, minutes=30)
