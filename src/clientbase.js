@@ -68,7 +68,7 @@ const statusOf = v => { const s = low(v); return !s ? "Unknown" : s.charAt(0).to
 const titleCase = v => txt(v).toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase());
 // one name per city, so its top 3 are counted together
 const CITY_ALIAS = { "bangalore": "Bengaluru", "brihanmumbai": "Mumbai", "mumbai suburban": "Mumbai", "mumbai surbrban": "Mumbai", "bombay": "Mumbai", "gurugram": "Gurgaon", "new delhi": "Delhi", "poona": "Pune", "baroda": "Vadodara" };
-export const cityName = v => CITY_ALIAS[low(v)] || titleCase(v);
+export const cityName = v => /^(null|#n\/a|n\/a|na|-|0)$/i.test(txt(v)) ? "" : CITY_ALIAS[low(v)] || titleCase(v);
 const phoneOf = v => { const d = String(typeof v === "number" ? Math.trunc(v) : v ?? "").replace(/\D/g, ""); return d.length >= 10 ? "+91 " + d.slice(-10) : ""; };
 
 export function parseSrmMaster(buf) {
@@ -306,7 +306,7 @@ function clientMain() {
 
   // ---- the Client directory tab: SRM Master File + the sold clients the panel already lists, in one table ----
   const CITY_FIX = { "bangalore": "Bengaluru", "brihanmumbai": "Mumbai", "mumbai suburban": "Mumbai", "bombay": "Mumbai", "gurugram": "Gurgaon", "new delhi": "Delhi", "poona": "Pune", "baroda": "Vadodara" };
-  const tc = v => { const s = String(v || "").replace(/\s+/g, " ").trim(); return CITY_FIX[s.toLowerCase()] || s.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()); };
+  const tc = v => { const s = String(v || "").replace(/\s+/g, " ").trim(); if (/^(null|#n\/a|n\/a|na|-|0)$/i.test(s)) return ""; return CITY_FIX[s.toLowerCase()] || s.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()); };
   const g = { dir: () => { try { return typeof DIR !== "undefined" && DIR && DIR.rows ? DIR : null; } catch (e) { return null; } },
     role: () => { try { return me().role; } catch (e) { return ""; } }, q: () => { try { return String(S.q || "").trim().toLowerCase(); } catch (e) { return ""; } } };
   // contacts for everyone only when the signed-in admin is not using "View as" someone else
@@ -352,9 +352,9 @@ function clientMain() {
     h += '<div class="sub" style="margin:0 0 10px">' + rows.length.toLocaleString("en-IN") + " clients: " + (D.empty ? "no SRM Master File loaded yet" : (D.rows.length.toLocaleString("en-IN") + " from " + esc(D.file) + " (loaded " + esc(new Date(D.at).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })) + ")")) +
       (dir ? ", plus " + (rows.length - (D.empty ? 0 : D.rows.length)).toLocaleString("en-IN") + " sold clients that are not in that file" : "") + ". " +
       (all ? "You can see every phone and email." : "Phone and email show only for the 3 longest-standing Approved users of the city you pick.") +
-      ' <button class="btn small" data-dirreload>Refresh</button>' + (D.admin ? ' <button class="btn small primary" data-cbdup>' + (D.empty ? "Upload SRM Master File" : "Upload a newer SRM Master File") + "</button>" : "") + "</div>";
+      ' <button class="btn small" data-dirreload>Refresh</button>' + (all ? ' <button class="btn small primary" data-cbdup>' + (D.empty ? "Upload SRM Master File" : "Upload a newer SRM Master File") + "</button>" : "") + "</div>";
     if (alertMsg) h += '<div class="banner">' + esc(alertMsg) + "</div>";
-    if (D.admin) h += '<details style="margin:0 0 10px"><summary class="sub" style="cursor:pointer">Support team sold-client list (admin)</summary><div class="sub" style="margin:6px 0">Excel or CSV with Client name, ARN, City, State and optionally Phone, Email, Sales RM, Support RM and Engagement RM. It replaces the last list.' + (dir && dir.sup ? " " + dir.sup + " clients in the current list." : "") + '</div><input type="file" id="upSup" accept=".xlsx,.xls,.csv" aria-label="Upload the support team sold client list"></details>';
+    if (all) h += '<details style="margin:0 0 10px"><summary class="sub" style="cursor:pointer">Support team sold-client list (admin)</summary><div class="sub" style="margin:6px 0">Excel or CSV with Client name, ARN, City, State and optionally Phone, Email, Sales RM, Support RM and Engagement RM. It replaces the last list.' + (dir && dir.sup ? " " + dir.sup + " clients in the current list." : "") + '</div><input type="file" id="upSup" accept=".xlsx,.xls,.csv" aria-label="Upload the support team sold client list"></details>';
     // status cards
     const cnt = s => rows.filter(r => r.status === s).length, cards = [["", "All clients", rows.length]].concat(STATUSES.concat(["Unknown", NOT]).filter(s => STATUSES.includes(s) || cnt(s)).map(s => [s, s === NOT ? "Not in SRM file" : s, cnt(s)]));
     h += '<div class="strip kp">' + cards.map(([k, t, n]) => '<button class="chip' + (dst.status === k ? " cb-on" : "") + '" data-cbdst="' + esc(k) + '" aria-pressed="' + (dst.status === k) + '"><span class="n">' + n.toLocaleString("en-IN") + '</span><span class="l">' + esc(t) + "</span></button>").join("") + "</div>";

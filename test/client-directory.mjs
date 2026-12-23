@@ -11,7 +11,8 @@ const SRM = { rows: [
   P("103", "Third Pune", "Pune", "Approved", "2021-01-01", "+91 9000000103"),
   P("104", "Fourth Pune", "Pune", "Approved", "2022-01-01", "+91 9000000104"),
   P("105", "Old Inactive Pune", "Pune", "Inactive", "2018-01-01", "+91 9000000105"),
-  P("201", "Only Jaipur", "Jaipur", "Approved", "2023-05-01", "+91 9000000201")
+  P("201", "Only Jaipur", "Jaipur", "Approved", "2023-05-01", "+91 9000000201"),
+  P("301", "No City Partner", "", "Approved", "2015-01-01", "+91 9000000301")
 ], xcols: ["Wylth AI", "Remarks"] };
 const DIRROWS = [{ name: "Fourth Pune", arn: "ARN-104", city: "pune", state: "Maharashtra", date: "2024-02-02", src: "Panel" },
   { name: "Sold Not In File", arn: "ARN-999", city: "poona", state: "maharashtra", phone: "+91 9000000999", email: "sold@example.com", date: "2025-03-03", src: "Panel" }];
@@ -54,7 +55,7 @@ ok(h.includes("Sold Not In File"), "a sold client spelt \"poona\" counts as Pune
 await p.fire("click", { cbdst: "Approved" }); h = p.ctx.window.CB_DIR_HTML();
 ok(h.includes("Second Pune") && !h.includes("Old Inactive Pune") && !h.includes("Sold Not In File"), "Approved card filters to Approved users only");
 p.ctx.S.q = "second"; h = p.ctx.window.CB_DIR_HTML(); const tbl = h.slice(h.indexOf('class="gridbar"'));
-ok(tbl.includes("Second Pune") && !tbl.includes("Third Pune") && tbl.includes("1 of 7 shown"), "the top search box filters the directory table");
+ok(tbl.includes("Second Pune") && !tbl.includes("Third Pune") && tbl.includes("1 of 8 shown"), "the top search box filters the directory table");
 
 // ---- the admin ----
 p = await boot("admin", true); h = p.ctx.window.CB_DIR_HTML();
@@ -67,6 +68,7 @@ ok(h.includes("<th>Wylth AI</th>") && h.includes("Interested") && h.includes("ca
 // ---- the admin using View as an RM: sees what the RM sees ----
 p = await boot("rm", true); h = p.ctx.window.CB_DIR_HTML();
 ok(!/<th>Phone<\/th>/.test(h) && !h.includes("+91 9000000104") && !h.includes("sold@example.com"), "View as an RM: contacts hidden as for the RM");
+ok(!h.includes("data-cbdup") && !h.includes('id="upSup"'), "View as an RM: no admin upload buttons");
 await p.fire("change", { cbdf: "city" }, "Pune"); h = p.ctx.window.CB_DIR_HTML();
 ok(phones(h).length === 3 && !h.includes("9000000104"), "View as an RM: only the city's 3 references have contacts");
 
