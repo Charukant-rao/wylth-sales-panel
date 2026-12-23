@@ -1,14 +1,22 @@
-// Existing users (SRM Master File): reader, city top 3, contact masking, admin upload, blob pickup, page hooks.
+// Client directory (SRM Master File merged in): reader, extra columns, city top 3, contact masking, admin upload, blob pickup, page.
 import fs from "node:fs";
 import vm from "node:vm";
-import { parseSrmMaster, excelDate, cityName, rankTop, viewRows, clientBaseRoute, loadSrm, _resetForTests, CLIENT_JS } from "../src/clientbase.js";
+import { parseSrmMaster, excelDate, cityName, rankTop, viewRows, hideContacts, clientBaseRoute, loadSrm, _resetForTests, CLIENT_JS } from "../src/clientbase.js";
 import { makeEnv, handle } from "../src/core.js";
 let pass = 0, fail = 0; const ok = (c, m) => { if (c) { pass++; console.log("PASS", m); } else { fail++; console.log("FAIL", m); } };
 const buf = fs.readFileSync(new URL("./fixtures/srm-master.xlsx", import.meta.url));
 
-const { sheet, rows } = parseSrmMaster(buf);
+const { sheet, rows, xcols } = parseSrmMaster(buf);
 ok(sheet === "Master File_New", "reads the Master File_New sheet, not the old Master File");
 ok(rows.length === 7, "one row per ARN, blank and duplicate ARNs skipped (" + rows.length + ")");
+
+{ const a1 = rows.find(r => r.arn === "10001");
+  ok(xcols.includes("Fam CD") && xcols.includes("FD calling status") && a1.x["Fam CD"] === "1" && a1.x["FD calling status"] === "x", "other SRM columns kept (Fam CD, second Status column) (" + xcols.join(", ") + ")");
+  ok(!("Partner Name" in a1.x) && !("City" in a1.x), "known columns are not repeated in the extras");
+  ok(hideContacts("call 98765 43210 or a@b.co, ref 2024") === "call [number hidden] or [email hidden], ref 2024", "numbers and emails hidden in remarks, short numbers kept");
+  const rv = viewRows({ rows: [Object.assign({}, a1, { x: { Remarks: "spoke on 9876543210" } })] }, false)[0];
+  ok(rv.x.Remarks === "spoke on [number hidden]", "an RM gets remarks without the number");
+}
 const a = rows.find(r => r.arn === "10001");
 ok(a && a.partner === "Alpha Advisors & Co" && a.status === "Approved" && a.since === "2021-03-05" && a.city === "Pune" && a.peRm === "Riya" && a.platform === "BSE" && a.code === "ARN-10001", "row mapped (first Status column, OB date, city in title case, entities)");
 ok(rows.find(r => r.arn === "10003").phone === "+91 9000000013", "phone normalised to +91 and 10 digits");
@@ -64,7 +72,10 @@ let compiled = true; for (const s of scripts) { try { new vm.Script(s); } catch 
 ok(scripts.length > 0 && compiled, "panel scripts still compile");
 ok(html.includes('<script src="/clientbase.js"></script>'), "page loads /clientbase.js");
 ok(html.includes("window.CB_SOLD_SPECS()") && html.includes("window.CB_SOLD_KEEP(l)") && html.includes("window.CB_SOLD_BAR(all0)"), "Sold list has the Wylth status hooks");
-ok(CLIENT_JS.includes("In pipeline, not marked sold") && CLIENT_JS.includes("Not in the sales panel") && CLIENT_JS.includes("openLead(l.id)"), "Existing users shows where each partner sits in the sales panel");
+ok(CLIENT_JS.includes("In pipeline, not marked sold") && CLIENT_JS.includes("Not in the sales panel") && CLIENT_JS.includes("openLead(d.cbdlead)"), "the directory shows where each partner sits in the sales panel");
+ok(!CLIENT_JS.includes("Existing users") && !CLIENT_JS.includes("cb-tab"), "no separate Existing users tab any more");
+ok(html.includes('if(typeof window.CB_DIR_HTML==="function")return window.CB_DIR_HTML()'), "the Client directory tab draws the merged directory");
+ok(!html.includes('searchBar("leadQ"'), "All leads has no search box of its own");
 const js = await handle(makeEnv(kvE), "GET", "https://example.azurewebsites.net/clientbase.js", new Headers(), null);
 ok(js.status === 200 && /javascript/.test(js.headers["content-type"]), "/clientbase.js served");
 console.log(pass + " passed, " + fail + " failed"); process.exit(fail ? 1 : 0);
