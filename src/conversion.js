@@ -185,10 +185,44 @@ export function cleanSpend(b) {
   return { month, platform, campaign, spend: round(spend) };
 }
 
+// Figures for the Performance tab, worked out exactly like the Lead conversion page (which is the source of truth):
+// form leads once per person by IST month of their first form, sales from those leads by sale month, amounts incl. GST.
+// Counts and amounts only, keyed by panel user id; leads with no RM go under "none". An RM gets only their own row.
+export function perfSummary(data, users, me) {
+  const idOf = new Map(users.map(u => [u.name, u.id]));
+  const months = {}, seen = new Set();
+  const slot = (m, rm) => {
+    const id = rm === "Not assigned" ? "none" : idOf.get(rm) || "none";
+    const mo = months[m] || (months[m] = {});
+    return mo[id] || (mo[id] = { leads: 0, bySource: Object.fromEntries(SOURCES.map(s => [s, 0])), sold: 0, bought: 0, received: 0, base: 0 });
+  };
+  for (const l of data.leads) { const s = slot(l.month, l.rm); s.leads++; s.bySource[l.source]++; }
+  for (const c of data.conversions) {
+    const s = slot(c.sale_month, c.rm); s.sold++; s.received = round(s.received + c.received); s.base = round(s.base + c.base_amount);
+    const k = c.client + "|" + c.lead_date; // bought: each converted lead once, in its lead month
+    if (!seen.has(k)) { seen.add(k); slot(c.lead_date.slice(0, 7), c.rm).bought++; }
+  }
+  if (me && me.role === "rm") for (const m of Object.keys(months)) months[m] = months[m][me.id] ? { [me.id]: months[m][me.id] } : {};
+  return { months, sources: SOURCES, sales_from: SALES_FROM, leads_from: LEADS_FROM.slice(0, 7) };
+}
+
+async function snapAll(panelFetch, token, first) {
+  const rest = await Promise.all(Array.from({ length: Math.max(0, (Number(first.parts) || 1) - 1) }, (_, i) => panelSnap(panelFetch, token, i + 1)));
+  return [first, ...rest].flatMap(p => p.leads || []);
+}
+
 export async function conversionRoute(env, u, method, headers, bodyBuf, panelFetch) {
   if (u.pathname === "/conversion.js" && method === "GET") return { status: 200, headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" }, body: Buffer.from(CLIENT_JS) };
   try {
     const token = header(headers, "x-panel-session");
+    if (u.pathname === "/api/conversion/perf" && method === "GET") {
+      if (!token) throw new HttpError(401, "Open the panel from the GHL left menu to sign in.");
+      const first = await panelSnap(panelFetch, token, 0);
+      if (!first.me || !Array.isArray(first.leads)) throw new HttpError(503, "The panel is still loading leads. Try again in a few minutes.");
+      const users = first.users || [];
+      const data = build(formLeads(await loadSubmissions(env)), await snapAll(panelFetch, token, first), first.quotes, first.pays, users, new Map());
+      return out(200, perfSummary(data, users, first.me));
+    }
     const { first, full, canEditSpend, admin } = await access(env, panelFetch, token);
     const json = () => { try { return JSON.parse(bodyBuf.toString("utf8")); } catch { throw new HttpError(400, "Send JSON."); } };
     if (u.pathname === "/api/conversion/access" && method === "GET") return out(200, { ok: true, full });
@@ -215,8 +249,7 @@ export async function conversionRoute(env, u, method, headers, bodyBuf, panelFet
     }
     if (!full) throw new HttpError(403, "You can enter ad spend only.");
     if (u.pathname === "/api/conversion" && method === "GET") {
-      const rest = await Promise.all(Array.from({ length: Math.max(0, (Number(first.parts) || 1) - 1) }, (_, i) => panelSnap(panelFetch, token, i + 1)));
-      const snapLeads = [first, ...rest].flatMap(p => p.leads || []);
+      const snapLeads = await snapAll(panelFetch, token, first);
       const stages = new Map((first.pipelines || []).flatMap(p => (p.stages || []).map(s => [s.id, s.name])));
       const data = build(formLeads(await loadSubmissions(env)), snapLeads, first.quotes, first.pays, first.users || [], stages);
       await markNewOrExisting(env, data.conversions);

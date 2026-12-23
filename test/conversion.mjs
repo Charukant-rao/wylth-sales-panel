@@ -69,6 +69,14 @@ assert.equal(mine.data.spend.length, 1);
 assert.ok(!mine.text.includes("sample.invalid") && !mine.text.includes("Lead a") && !("people" in mine.data), "no leads or people in the spend view");
 assert.equal((await as("u1", "rm", "/api/conversion")).status, 403, "full view stays closed");
 assert.equal((await as("u1", "rm", "/api/conversion/editors", "POST", { id: "u1", allow: true })).status, 403);
+// Performance tab figures: same numbers as the Lead conversion page, counts only, an RM sees only their own row
+const perf = (await as("boss", "admin", "/api/conversion/perf")).data.months["2026-11"];
+assert.deepEqual([perf.u1.leads, perf.u1.bySource["Web organic"], perf.u1.sold, perf.u1.bought, perf.u1.received, perf.u1.base], [1, 1, 1, 1, 5900, 5000]);
+const perfRm = await as("u1", "rm", "/api/conversion/perf");
+assert.equal(perfRm.status, 200, "any panel user can read Performance figures");
+assert.ok(!perfRm.text.includes("sample.invalid") && !perfRm.text.includes("Lead a"), "no names or emails");
+assert.deepEqual(Object.keys((await as("u2", "rm", "/api/conversion/perf")).data.months["2026-11"]), [], "another RM sees nothing of u1");
+assert.equal((await call("none", "/api/conversion/perf")).status, 401);
 globalThis.fetch = async () => new Response("", { status: 401 });
 assert.equal((await as("u1", "rm", "/api/conversion/spend")).status, 200, "spend works while forms can't be read");
 await as("boss", "admin", "/api/conversion/editors", "POST", { id: "u1", allow: false });
