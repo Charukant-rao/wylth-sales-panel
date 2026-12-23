@@ -187,7 +187,7 @@ export const _resetForTests = () => { mem = { at: 0, data: null, blobAt: 0 }; };
 function clientMain() {
   const realFetch = window.fetch.bind(window);
   let token = "", checked = "", D = null, view = null, tab = null, maps = null, sst = "all";
-  const st = { status: "Approved", city: "", state: "", rm: "", q: "", sort: "since", dir: 1, limit: 300 };
+  const st = { status: "Approved", city: "", state: "", rm: "", q: "", panel: "", sort: "since", dir: 1, limit: 300 };
   window.fetch = function (input, init) {
     try {
       const h = new Headers((init && init.headers) || (input && input.headers) || {}).get("x-panel-session");
@@ -221,6 +221,22 @@ function clientMain() {
   const recOf = l => { if (!maps || !l) return null; const a = arnNo(l.arn); return (a && a.length >= 3 && maps.arn.get(a)) || (D.admin && maps.phone.get(ph10(l.phone))) || null; };
   const statusOfLead = l => { const r = recOf(l); return r ? r.status : NOT; };
   const pill = s => '<span class="cb-pill cb-' + esc(String(s).split(" ")[0]) + '">' + esc(s) + "</span>";
+
+  // ---- the other way round: where each SRM partner sits in the sales panel (Sold list / pipeline / not there) ----
+  const STAGE = { fresh: "Fresh prospect", follow: "Follow-up", cold: "Cold follow-up", demo: "Demo done", quote: "Quotation sent", final: "Final stage", sold: "Sold", lost: "Lost" };
+  const PANEL = { sold: "In Sold list", pipe: "In pipeline, not marked sold", none: "Not in the sales panel" };
+  let lix = null, lixN = -1;
+  const panelLeads = () => { try { return typeof leads !== "undefined" && Array.isArray(leads) ? leads : []; } catch (e) { return []; } };
+  function leadIndex() {
+    const L = panelLeads(); if (lix && lixN === L.length) return lix;
+    lixN = L.length; lix = { arn: new Map(), phone: new Map() };
+    const put = (m, k, l) => { if (!k) return; const o = m.get(k); if (!o || (o.status !== "sold" && l.status === "sold")) m.set(k, l); };
+    L.forEach(l => { const a = arnNo(l.arn); if (a && a.length >= 3) put(lix.arn, a, l); put(lix.phone, ph10(l.phone), l); });
+    return lix;
+  }
+  const leadOf = r => { const x = leadIndex(), a = r.arn && x.arn.get(r.arn), p = x.phone.get(ph10(r.phone)); return (a && a.status === "sold" && a) || (p && p.status === "sold" && p) || a || p || null; };
+  const panelOf = r => { const l = leadOf(r); return !l ? "none" : l.status === "sold" ? "sold" : "pipe"; };
+  window.CB_PANEL_OF = panelOf;
 
   // ---- hooks used by the panel's Sold list ----
   window.CB_SOLD_SPECS = () => !D || D.empty ? [] : [
@@ -352,6 +368,21 @@ function clientMain() {
       d.onclick = () => { st.status = k; st.limit = 300; draw(); }; kp.append(d);
     });
     view.append(kp);
+    // SRM vs Sold list: why the counts differ, and which partners to fix
+    const hasLeads = panelLeads().length > 0;
+    if (hasLeads) {
+      const base = rows.filter(r => !st.status || r.status === st.status), pc = { sold: 0, pipe: 0, none: 0 };
+      base.forEach(r => { pc[panelOf(r)]++; });
+      const sc = el("div", "cb-card"), chips = el("div"); chips.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 6px";
+      sc.append(el("h3", "", (st.status || "All") + " partners in the SRM file vs the sales panel"));
+      [["", "All (" + base.length + ")"]].concat(Object.keys(PANEL).map(k => [k, PANEL[k] + " (" + pc[k] + ")"])).forEach(([k, t]) => {
+        const b = el("button", st.panel === k ? "pri" : "", t); b.type = "button"; b.onclick = () => { st.panel = k; st.limit = 300; draw(); }; chips.append(b);
+      });
+      sc.append(chips, el("div", "cb-muted", D.admin
+        ? "The Sold list shows only leads marked Sold in the sales pipeline. The SRM file holds every partner Customer Success has onboarded since 2022. \u201CIn pipeline\u201D partners are live on Wylth but their lead still sits in Follow-up, Demo or Quotation: open the lead and mark it sold with the real payment dates. \u201CNot in the sales panel\u201D partners were onboarded before the panel or outside it, so they never had a lead."
+        : "Matched against your own leads only. \u201CIn pipeline\u201D partners are live on Wylth but your lead is not marked sold yet: open it and mark it sold with the real payment dates."));
+      view.append(sc);
+    }
     // filters
     const uniq = f => [...new Set(rows.map(f).filter(Boolean))].sort((a, b) => a.localeCompare(b));
     const cityCount = {}; rows.forEach(r => { if (r.city) cityCount[r.city] = (cityCount[r.city] || 0) + 1; });
@@ -361,6 +392,7 @@ function clientMain() {
       select("City", Object.keys(cityCount).sort((a, b) => cityCount[b] - cityCount[a] || a.localeCompare(b)).map(c => [c, c + " (" + cityCount[c] + ")"]), st.city, set("city")),
       select("State", uniq(r => r.state), st.state, set("state")),
       select("Sales RM", uniq(r => r.salesRm), st.rm, set("rm")));
+    if (hasLeads) fl.append(select("Sales panel", Object.keys(PANEL).map(k => [k, PANEL[k]]), st.panel, set("panel")));
     const sw = el("label", "", "Search"), si = el("input"); si.type = "search"; si.placeholder = "Partner, ARN, SRM"; si.value = st.q;
     let t = 0; si.oninput = () => { clearTimeout(t); t = setTimeout(() => { st.q = si.value; st.limit = 300; draw(); const n = view.querySelector('input[type="search"]'); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 300); };
     sw.append(si); fl.append(sw);
@@ -390,12 +422,12 @@ function clientMain() {
     view.append(topCard);
     // full list
     const q = st.q.trim().toLowerCase();
-    let list = rows.filter(r => (!st.status || r.status === st.status) && (!st.city || r.city === st.city) && (!st.state || r.state === st.state) && (!st.rm || r.salesRm === st.rm) &&
+    let list = rows.filter(r => (!st.status || r.status === st.status) && (!st.city || r.city === st.city) && (!st.state || r.state === st.state) && (!st.rm || r.salesRm === st.rm) && (!hasLeads || !st.panel || panelOf(r) === st.panel) &&
       (!q || [r.partner, r.code, r.arn, r.salesRm, r.priSrm, r.secSrm, r.peRm, r.city].some(v => String(v || "").toLowerCase().includes(q))));
     const K = { partner: r => r.partner, city: r => r.city, since: r => r.since || "9999", status: r => r.status, rm: r => r.salesRm, srm: r => r.priSrm };
     list = list.slice().sort((a, b) => st.dir * String(K[st.sort](a)).localeCompare(String(K[st.sort](b))));
     const showC = D.admin || list.some(r => r.phone || r.email);
-    const heads = [["Partner", "partner"], ["ARN", ""], ["City", "city"], ["State", ""], ["Status", "status"], ["User since", "since"], ["With us", "since"], ["Sales RM", "rm"], ["Primary SRM", "srm"], ["Secondary SRM", ""], ["Platform", ""]].concat(showC ? [["Contact", ""]] : []);
+    const heads = [["Partner", "partner"], ["ARN", ""], ["City", "city"], ["State", ""], ["Status", "status"], ["User since", "since"], ["With us", "since"], ["Sales RM", "rm"], ["Primary SRM", "srm"], ["Secondary SRM", ""], ["Platform", ""]].concat(hasLeads ? [["Sales panel", ""]] : [], showC ? [["Contact", ""]] : []);
     const c = el("div", "cb-card"); c.append(el("h3", "", list.length.toLocaleString("en-IN") + " partner" + (list.length === 1 ? "" : "s")));
     if (!D.admin) c.append(el("div", "cb-muted", "Phone and email show only for each city's 3 longest-standing Approved users."));
     const tb = el("table"), hr = el("tr");
@@ -405,6 +437,17 @@ function clientMain() {
       const tr = el("tr"), td = (v, cls) => { const x = el("td", cls || ""); if (v instanceof Node) x.append(v); else x.textContent = v == null ? "" : String(v); tr.append(x); };
       const p = el("span"); p.innerHTML = pill(r.status);
       td(r.partner + (r.top ? " ★" : "")); td(r.code); td(r.city); td(r.state); td(p); td(dmy(r.since)); td(ageTxt(r.since)); td(r.salesRm); td(r.priSrm); td(r.secSrm); td(r.platform);
+      if (hasLeads) {
+        const l = leadOf(r), w = el("span");
+        if (!l) w.append(el("span", "cb-muted", D.admin ? "Not in panel" : "\u2014"));
+        else {
+          const a = el("a", "", (STAGE[l.status] || l.status) + (l.status === "sold" && l.sold && l.sold.date ? " \u00B7 " + dmy(l.sold.date) : ""));
+          a.href = "#"; a.title = "Open this lead"; a.style.color = l.status === "sold" ? "#166534" : "#92400e";
+          a.onclick = e => { e.preventDefault(); close(); try { openLead(l.id); } catch (x) { /* panel not ready */ } };
+          w.append(a);
+        }
+        td(w);
+      }
       if (showC) td(r.phone || r.email ? contact(r) : "");
       tb.append(tr);
     });
@@ -412,8 +455,9 @@ function clientMain() {
     if (list.length > st.limit) { const more = el("button", "", "Show more (" + (list.length - st.limit) + " left)"); more.type = "button"; more.onclick = () => { st.limit += 500; draw(); }; c.append(more); }
     c.append(el("div", "cb-muted", "★ = one of the 3 longest-standing Approved users in that city."));
     view.append(c);
-    exp.onclick = () => csv("wylth-existing-users.csv", ["Partner", "ARN", "City", "State", "Status", "User since", "Years with us", "Sales RM", "Primary SRM", "Secondary SRM", "PE RM", "Platform", "City top 3"].concat(showC ? ["Phone", "Email"] : []),
-      list.map(r => [r.partner, r.code, r.city, r.state, r.status, r.since, years(r.since), r.salesRm, r.priSrm, r.secSrm, r.peRm, r.platform, r.top || ""].concat(showC ? [r.phone, r.email] : [])));
+    exp.onclick = () => csv("wylth-existing-users.csv", ["Partner", "ARN", "City", "State", "Status", "User since", "Years with us", "Sales RM", "Primary SRM", "Secondary SRM", "PE RM", "Platform", "City top 3"].concat(hasLeads ? ["Sales panel", "Lead stage"] : [], showC ? ["Phone", "Email"] : []),
+      list.map(r => { const l = hasLeads ? leadOf(r) : null; return [r.partner, r.code, r.city, r.state, r.status, r.since, years(r.since), r.salesRm, r.priSrm, r.secSrm, r.peRm, r.platform, r.top || ""]
+        .concat(hasLeads ? [PANEL[panelOf(r)], l ? (STAGE[l.status] || l.status) : ""] : [], showC ? [r.phone, r.email] : []); }));
     view.scrollTop = top0;
   }
 }
