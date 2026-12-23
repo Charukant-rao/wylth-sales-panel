@@ -1,13 +1,17 @@
 // Existing Wylth users, from Customer Success's SRM Master File (.xlsx).
 // - Server: reads the "Master File_New" sheet (else "Master File"): ARN, partner, Sales RM, SRMs, PE RM, Status
 //   (Approved / Inactive / Rejected), OB Date (= user since), City, State, Platform. Kept in the panel store under
-//   "srmbase". It gets there two ways: the admin uploads the file in the "Existing users" tab, or, when
+//   "srmbase". Every other filled column of the sheet is kept as well (r.x, labels in data.xcols).
+//   It gets there two ways: the admin uploads the file in the Client directory tab, or, when
 //   TRACKER_CONTAINER_SAS_URL is set, the file SRM_BLOB (default "SRM Master File.xlsx") in that container is picked
 //   up whenever it changes (checked at most every 10 minutes).
 // - Contacts: the admin sees every partner's phone and email. Everyone else sees them only for the 3 longest-standing
 //   Approved users of each city (the references RMs may share with prospects). The server strips the rest.
-// - Page: an "Existing users" tab (status / city / state / RM filters, city top 3 with contacts, by-city table, CSV),
-//   plus a "Wylth status" chip row and Wylth status / User since / Years with us columns in the panel's Sold list.
+//   Remarks are cleaned of phone numbers and emails for everyone but the admin.
+// - Page: no tab of its own. It draws the panel's Client directory tab (window.CB_DIR_HTML): the SRM file merged with the
+//   sold clients the panel already lists (by ARN), status cards, filters, the chosen city's top 3 with contacts, CSV.
+//   The top search box filters it. With "View as" someone else, the admin sees what that person would see.
+//   It also adds a "Wylth status" chip row and Wylth status / User since / Years with us columns to the Sold list.
 import { unzip, colIndex, unxml, normArn } from "./pe-tracker.js";
 import { loadPanel } from "./leadviews.js";
 
@@ -64,7 +68,7 @@ const statusOf = v => { const s = low(v); return !s ? "Unknown" : s.charAt(0).to
 const titleCase = v => txt(v).toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase());
 // one name per city, so its top 3 are counted together
 const CITY_ALIAS = { "bangalore": "Bengaluru", "brihanmumbai": "Mumbai", "mumbai suburban": "Mumbai", "mumbai surbrban": "Mumbai", "bombay": "Mumbai", "gurugram": "Gurgaon", "new delhi": "Delhi", "poona": "Pune", "baroda": "Vadodara" };
-export const cityName = v => CITY_ALIAS[low(v)] || titleCase(v);
+export const cityName = v => /^(null|#n\/a|n\/a|na|-|0)$/i.test(txt(v)) ? "" : CITY_ALIAS[low(v)] || titleCase(v);
 const phoneOf = v => { const d = String(typeof v === "number" ? Math.trunc(v) : v ?? "").replace(/\D/g, ""); return d.length >= 10 ? "+91 " + d.slice(-10) : ""; };
 
 export function parseSrmMaster(buf) {
@@ -78,6 +82,19 @@ export function parseSrmMaster(buf) {
     const C = { arn: col("arn codes", "arn code", "brokercode", "broker code"), partner: col("partner name"), mob: col("mob no", "mobile"), salesRm: col("sales rm"),
       pri: col("pri srm"), sec: col("sec srm"), pe: col("pe rm"), status: col("status"), ob: col("ob date"), city: col("city"), state: col("state"), platform: col("platform"), narn: col("# arn") };
     const g = (r, i) => (i >= 0 ? r[i] : "");
+    // every other column of the file is kept too (product interest, platforms, apps, calling status, remarks...)
+    const known = new Set(Object.values(C).filter(i => i >= 0)), xcol = [], used = {};
+    rows[hi].forEach((raw, i) => {
+      if (known.has(i)) return;
+      let lab = txt(raw);
+      if (/^\d{8}$/.test(lab)) lab = "Remarks " + lab.slice(0, 2) + "-" + lab.slice(2, 4) + "-" + lab.slice(4);
+      else if (/^column\d*$/i.test(lab) || !lab) lab = "Remarks";
+      else if (/^status$/i.test(lab)) lab = "FD calling status"; // the second Status column sits after FD Calling Date
+      used[lab] = (used[lab] || 0) + 1;
+      if (used[lab] > 1) lab += " (" + used[lab] + ")";
+      xcol.push({ i, lab, date: /date/i.test(lab) && !/remark/i.test(lab) });
+    });
+    const xval = (v, date) => { if (date) { const d = excelDate(v); if (d) return d; } const s = txt(v); return /^(null|#n\/a|n\/a|-|0)$/i.test(s) ? "" : s.slice(0, 300); };
     const seen = new Set(), list = [];
     for (const r of rows.slice(hi + 1)) {
       if (!r) continue;
@@ -86,9 +103,11 @@ export function parseSrmMaster(buf) {
       seen.add(arn);
       list.push({ arn, code: /^arn/i.test(raw) ? raw.toUpperCase().replace(/\s+/g, "") : "ARN-" + arn, partner: txt(g(r, C.partner)).slice(0, 140), phone: phoneOf(g(r, C.mob)), email: "",
         salesRm: txt(g(r, C.salesRm)), priSrm: txt(g(r, C.pri)), secSrm: txt(g(r, C.sec)), peRm: txt(g(r, C.pe)), status: statusOf(g(r, C.status)),
-        since: excelDate(g(r, C.ob)), city: cityName(g(r, C.city)), state: cityName(g(r, C.state)), platform: txt(g(r, C.platform)), arns: Number(g(r, C.narn)) || 0 });
+        since: excelDate(g(r, C.ob)), city: cityName(g(r, C.city)), state: cityName(g(r, C.state)), platform: txt(g(r, C.platform)), arns: Number(g(r, C.narn)) || 0,
+        x: Object.fromEntries(xcol.map(c => [c.lab, xval(g(r, c.i), c.date)]).filter(e => e[1])) });
     }
-    if (list.length) return { sheet: sheet.name, rows: list };
+    const xcols = xcol.map(c => c.lab).filter(l => list.some(r => r.x[l]));
+    if (list.length) return { sheet: sheet.name, rows: list, xcols };
   }
   throw new HttpError(400, "No sheet with ARN Codes / Pri SRM columns was found. Upload the SRM Master File.");
 }
@@ -108,9 +127,9 @@ export async function importSrm(env, buf, file, source) {
   if (!buf || buf.length < 100) throw new HttpError(400, "Choose the SRM Master File (.xlsx).");
   let parsed;
   try { parsed = parseSrmMaster(buf); } catch (e) { throw e.status ? e : new HttpError(400, "That is not the SRM Master File (.xlsx): " + (e.message || e)); }
-  const { sheet, rows } = parsed;
+  const { sheet, rows, xcols } = parsed;
   await addEmails(env, rows);
-  const data = { file: file || "SRM Master File.xlsx", sheet, source: source || "upload", at: new Date().toISOString(), rows };
+  const data = { file: file || "SRM Master File.xlsx", sheet, source: source || "upload", at: new Date().toISOString(), rows, xcols: xcols || [] };
   await env.PANEL_KV.put(KEY, JSON.stringify(data));
   mem = { at: Date.now(), data, blobAt: mem.blobAt };
   return data;
@@ -146,11 +165,14 @@ export function rankTop(rows, n = TOP_N) {
   Object.values(by).forEach(list => list.sort((a, b) => a.since.localeCompare(b.since) || a.partner.localeCompare(b.partner)).slice(0, n).forEach((r, i) => rank.set(r.arn, i + 1)));
   return rank;
 }
+// remarks typed by the CS team can hold a partner's number or email: only the admin sees those
+export const hideContacts = s => String(s || "").replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[email hidden]").replace(/\+?\d[\d\s-]{8,}\d/g, "[number hidden]");
 export function viewRows(data, seeAll) {
   const rank = rankTop(data.rows);
   return data.rows.map(r => {
     const top = rank.get(r.arn) || 0, o = Object.assign({}, r, { top });
     if (!seeAll && !top) { o.phone = ""; o.email = ""; }
+    if (!seeAll && r.x) o.x = Object.fromEntries(Object.entries(r.x).map(([k, v]) => [k, hideContacts(v)]));
     return o;
   });
 }
@@ -164,7 +186,7 @@ export async function clientBaseRoute(env, u, method, headers, bodyBuf, panelFet
     if (u.pathname === "/api/clientbase/list" && method === "GET") {
       const data = await loadSrm(env, fetchImpl);
       if (!data) return out(200, { rows: [], empty: true, admin, today: new Date(Date.now() + 19800000).toISOString().slice(0, 10) });
-      return out(200, { rows: viewRows(data, admin), admin, file: data.file, sheet: data.sheet, at: data.at, source: data.source, topN: TOP_N, today: new Date(Date.now() + 19800000).toISOString().slice(0, 10) });
+      return out(200, { rows: viewRows(data, admin), admin, xcols: data.xcols || [], file: data.file, sheet: data.sheet, at: data.at, source: data.source, topN: TOP_N, today: new Date(Date.now() + 19800000).toISOString().slice(0, 10) });
     }
     if (u.pathname === "/api/clientbase/upload" && method === "POST") {
       if (!admin) throw new HttpError(403, "Only the admin can upload the SRM Master File.");
@@ -186,8 +208,7 @@ export const _resetForTests = () => { mem = { at: 0, data: null, blobAt: 0 }; };
 // ---------- page ----------
 function clientMain() {
   const realFetch = window.fetch.bind(window);
-  let token = "", checked = "", D = null, view = null, tab = null, maps = null, sst = "all";
-  const st = { status: "Approved", city: "", state: "", rm: "", q: "", panel: "", sort: "since", dir: 1, limit: 300 };
+  let token = "", checked = "", D = null, maps = null, sst = "all";
   window.fetch = function (input, init) {
     try {
       const h = new Headers((init && init.headers) || (input && input.headers) || {}).get("x-panel-session");
@@ -268,197 +289,163 @@ function clientMain() {
 
   async function load() {
     try { D = await api("/api/clientbase/list"); } catch (e) { return; }
-    build();
+    D.loaded = Date.now(); build(); mcache = null;
     if (!document.getElementById("cb-style")) { const s = style(); s.id = "cb-style"; document.head.append(s); }
-    install(); rerender();
-    if (!load.watch) {
-      load.watch = true; let busy = false;
-      new MutationObserver(() => { if (busy) return; busy = true; requestAnimationFrame(() => { try { install(); } finally { busy = false; } }); })
-        .observe(document.body, { childList: true, subtree: true });
-    }
+    rerender();
   }
   function style() {
     return el("style", "", [
-      ".cb-tab{cursor:pointer}",
-      ".cb-view{position:fixed;left:0;right:0;bottom:0;z-index:9400;overflow:auto;background:#f7f9fb;color:#1f2937;font:13px system-ui,sans-serif;padding:16px 20px}",
-      ".cb-view h2{font-size:19px;margin:0}.cb-view h3{font-size:14px;margin:0 0 8px}",
-      ".cb-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:space-between;margin-bottom:12px}",
-      ".cb-filters{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px}.cb-filters label{display:flex;flex-direction:column;gap:3px;font-size:11px;color:#6b7280}",
-      ".cb-view select,.cb-view input,.cb-view button{font:inherit;padding:6px 9px;border:1px solid #d5dbe3;border-radius:8px;background:#fff;color:#1f2937}",
-      ".cb-view button{cursor:pointer}.cb-view button.pri{background:#0e9f8e;border-color:#0e9f8e;color:#fff}",
-      ".cb-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:12px}",
-      ".cb-card{background:#fff;border:1px solid #e3e8ee;border-radius:10px;padding:12px 14px;margin-bottom:12px;overflow-x:auto}",
-      ".cb-kpis .cb-card{margin:0;border-top:3px solid #94a3b8;cursor:pointer}.cb-kpis .on{outline:2px solid #0e9f8e}.cb-kpis .Approved{border-top-color:#16a34a}.cb-kpis .Inactive{border-top-color:#d97706}.cb-kpis .Rejected{border-top-color:#dc2626}.cb-num{font-size:22px;font-weight:700;margin-top:4px}",
-      ".cb-muted{color:#6b7280}.cb-view table{border-collapse:collapse;width:100%}",
-      ".cb-view th,.cb-view td{text-align:left;white-space:nowrap;padding:6px 9px;border-bottom:1px solid #eef1f4}.cb-view th{color:#6b7280;font-size:11px;text-transform:uppercase;cursor:pointer;user-select:none}",
-      ".cb-view .r{text-align:right}.cb-click{cursor:pointer}.cb-click:hover{background:#eefaf8}",
       ".cb-pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:600;background:#eef1f4;color:#475569}.cb-Approved{background:#dcfce7;color:#166534}.cb-Inactive{background:#fef3c7;color:#92400e}.cb-Rejected{background:#fee2e2;color:#991b1b}",
-      ".cb-top{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px}.cb-top>div{border:1px solid #e3e8ee;border-left:4px solid #0e9f8e;border-radius:10px;padding:10px 12px;background:#fbfefd}",
-      ".cb-top .rk{font-size:11px;color:#0e9f8e;font-weight:700;text-transform:uppercase}.cb-top .nm{font-size:15px;font-weight:700;margin:2px 0}.cb-top a{color:#0b7f71}"
+      ".cb-dir .strip{margin-bottom:10px}.cb-dir .chip.cb-on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);background:var(--soft)}",
+      ".cb-filters{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin:0 0 10px}.cb-filters label{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--muted)}.cb-filters select{max-width:13rem}",
+      ".cb-top{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px;margin-top:8px}.cb-top>div{border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:10px;padding:10px 12px;background:#fbfefd}",
+      ".cb-top .rk{font-size:11px;color:var(--accent);font-weight:700;text-transform:uppercase}.cb-top .nm{font-size:15px;font-weight:700;margin:2px 0}.cb-top a{color:var(--accent)}",
+      ".cb-dir tr.cb-click{cursor:pointer}.cb-dir tr.cb-click:hover td{background:var(--soft)}.cb-dir .cb-chips{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 6px}"
     ].join(""));
   }
-  const tabBar = () => document.getElementById("tabs") || document.querySelector('[role="tablist"]');
-  function install() {
-    const bar = tabBar();
-    if (!bar || (tab && tab.isConnected && tab.parentNode === bar)) return;
-    if (tab) tab.remove();
-    const sample = bar.querySelector('[role="tab"]:not(.nv-tab):not(.cb-tab)');
-    tab = el("button", (sample ? sample.className + " " : "") + "cb-tab", "Existing users");
-    tab.type = "button"; tab.setAttribute("role", "tab"); tab.setAttribute("aria-selected", "false");
-    tab.title = "Wylth's existing users from the SRM Master File: status, user since, and the longest-standing users per city";
-    tab.onclick = e => { e.stopPropagation(); open(); };
-    bar.append(tab);
-    if (!bar.dataset.cbWatch) { bar.dataset.cbWatch = "1"; bar.addEventListener("click", e => { if (!e.target.closest || !e.target.closest(".cb-tab")) close(); }, true); }
+
+  // ---- the Client directory tab: SRM Master File + the sold clients the panel already lists, in one table ----
+  const CITY_FIX = { "bangalore": "Bengaluru", "brihanmumbai": "Mumbai", "mumbai suburban": "Mumbai", "bombay": "Mumbai", "gurugram": "Gurgaon", "new delhi": "Delhi", "poona": "Pune", "baroda": "Vadodara" };
+  const tc = v => { const s = String(v || "").replace(/\s+/g, " ").trim(); if (/^(null|#n\/a|n\/a|na|-|0)$/i.test(s)) return ""; return CITY_FIX[s.toLowerCase()] || s.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()); };
+  const g = { dir: () => { try { return typeof DIR !== "undefined" && DIR && DIR.rows ? DIR : null; } catch (e) { return null; } },
+    role: () => { try { return me().role; } catch (e) { return ""; } }, q: () => { try { return String(S.q || "").trim().toLowerCase(); } catch (e) { return ""; } } };
+  // contacts for everyone only when the signed-in admin is not using "View as" someone else
+  const seeAll = () => !!(D && D.admin) && g.role() === "admin";
+  const manager = () => ["admin", "head", "lead"].includes(g.role());
+  const dst = { status: "", city: "", state: "", rm: "", srm: "", plat: "", panel: "", src: "", sort: "partner", dir: 1, limit: 300, cols: false };
+  let mcache = null, alertMsg = "", lastList = [];
+  function merged() {
+    const dir = g.dir(), key = (D && D.rows ? D.rows.length + ":" + D.loaded : "0") + "|" + (dir ? dir.rows.length + ":" + (dir.full ? 1 : 0) : "0");
+    if (mcache && mcache.key === key) return mcache.rows;
+    const out = (D && !D.empty ? D.rows : []).map(r => Object.assign({}, r, { src: "SRM file", soldOn: "", city: tc(r.city), state: tc(r.state) }));
+    const by = new Map(out.map(r => [r.arn, r]));
+    (dir ? dir.rows : []).forEach(d => {
+      const a = arnNo(d.arn), r = a && by.get(a);
+      if (r) {
+        r.src = "SRM file + Sold list"; if (d.date && !r.soldOn) r.soldOn = d.date;
+        ["phone", "email"].forEach(f => { if (!r[f] && d[f]) r[f] = d[f]; });
+        if (!r.city && d.city) r.city = tc(d.city); if (!r.state && d.state) r.state = tc(d.state);
+        return;
+      }
+      const o = { arn: a, code: a ? "ARN-" + a : "", partner: d.name || "", phone: d.phone || "", email: d.email || "", salesRm: d.salesRm || d.rm || "", priSrm: d.supRm || "", secSrm: "",
+        peRm: d.engRm || "", status: NOT, since: "", city: tc(d.city), state: tc(d.state), platform: "", top: 0, x: {}, soldOn: d.date || "", src: d.src === "Support team" ? "Support team list" : "Sold list" };
+      out.push(o); if (a) by.set(a, o);
+    });
+    mcache = { key, rows: out }; return out;
   }
-  function close() { if (view && view.style.display !== "none") { view.style.display = "none"; tab && tab.setAttribute("aria-selected", "false"); } }
-  function place() { const bar = tabBar(), r = bar && bar.getBoundingClientRect(); view.style.top = (r && r.bottom > 0 && r.bottom < window.innerHeight / 2 ? Math.round(r.bottom) : 0) + "px"; }
-  async function open() {
-    if (!view) { view = el("div", "cb-view"); document.body.append(view); window.addEventListener("resize", () => view.style.display !== "none" && place()); }
-    view.style.display = ""; place(); tab && tab.setAttribute("aria-selected", "true");
-    if (!D || Date.now() - (D.loaded || 0) > 300e3) { view.replaceChildren(el("p", "cb-muted", "Loading…")); try { D = await api("/api/clientbase/list"); D.loaded = Date.now(); build(); } catch (e) { view.replaceChildren(el("p", "", e.message)); return; } }
-    draw();
+  const opt = (val, list, all) => '<option value="">' + esc(all || "All") + "</option>" + list.map(x => { const v = Array.isArray(x) ? x[0] : x, t = Array.isArray(x) ? x[1] : x; return '<option value="' + esc(v) + '"' + (v === val ? " selected" : "") + ">" + esc(t) + "</option>"; }).join("");
+  const sel = (k, label, list) => '<label>' + esc(label) + '<select data-cbdf="' + k + '" aria-label="' + esc(label) + '">' + opt(dst[k], list) + "</select></label>";
+  // the admin using "View as" gets remarks the way that person would: numbers and emails hidden
+  const xv = (r, c, all) => { const v = (r.x || {})[c] || ""; return all ? v : String(v).replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[email hidden]").replace(/\+?\d[\d\s-]{8,}\d/g, "[number hidden]"); };
+  const contactHtml = r => [r.phone ? '<a href="tel:' + esc(r.phone.replace(/\s/g, "")) + '">' + esc(r.phone) + "</a>" : "", r.email ? '<a href="mailto:' + esc(r.email) + '">' + esc(r.email) + "</a>" : ""].filter(Boolean).join(" \u00B7 ");
+  function filteredRows() {
+    const q = g.q(), all = seeAll(), hasLeads = panelLeads().length > 0;
+    return merged().filter(r => (!dst.status || r.status === dst.status) && (!dst.city || r.city === dst.city) && (!dst.state || r.state === dst.state) && (!dst.rm || r.salesRm === dst.rm) &&
+      (!dst.srm || r.priSrm === dst.srm) && (!dst.plat || r.platform === dst.plat) && (!dst.src || r.src === dst.src) && (!hasLeads || !dst.panel || panelOf(r) === dst.panel) &&
+      (!q || [r.partner, r.code, r.arn, r.city, r.state, r.salesRm, r.priSrm, r.secSrm, r.peRm].concat(all ? [r.phone, r.email] : []).some(v => String(v || "").toLowerCase().includes(q))));
   }
-  function select(label, opts, val, on, all) {
-    const w = el("label", "", label), s = el("select");
-    if (all !== false) { const o = el("option", "", all || "All"); o.value = ""; s.append(o); }
-    opts.forEach(x => { const o = el("option", "", Array.isArray(x) ? x[1] : x); o.value = Array.isArray(x) ? x[0] : x; s.append(o); });
-    s.value = val; s.onchange = () => on(s.value); w.append(s); return w;
-  }
-  function csv(name, heads, rows) {
+  window.CB_DIR_HTML = function () {
+    if (!D) { if (token) setTimeout(load, 0); return '<div class="tablebox"><div class="empty">Loading the client directory\u2026</div></div>'; }
+    const rows = merged(), all = seeAll(), hasLeads = panelLeads().length > 0, dir = g.dir(), xcols = D.xcols || [];
+    let h = '<div class="cb-dir">';
+    // where the data comes from, uploads
+    h += '<div class="sub" style="margin:0 0 10px">' + rows.length.toLocaleString("en-IN") + " clients: " + (D.empty ? "no SRM Master File loaded yet" : (D.rows.length.toLocaleString("en-IN") + " from " + esc(D.file) + " (loaded " + esc(new Date(D.at).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })) + ")")) +
+      (dir ? ", plus " + (rows.length - (D.empty ? 0 : D.rows.length)).toLocaleString("en-IN") + " sold clients that are not in that file" : "") + ". " +
+      (all ? "You can see every phone and email." : "Phone and email show only for the 3 longest-standing Approved users of the city you pick.") +
+      ' <button class="btn small" data-dirreload>Refresh</button>' + (all ? ' <button class="btn small primary" data-cbdup>' + (D.empty ? "Upload SRM Master File" : "Upload a newer SRM Master File") + "</button>" : "") + "</div>";
+    if (alertMsg) h += '<div class="banner">' + esc(alertMsg) + "</div>";
+    if (all) h += '<details style="margin:0 0 10px"><summary class="sub" style="cursor:pointer">Support team sold-client list (admin)</summary><div class="sub" style="margin:6px 0">Excel or CSV with Client name, ARN, City, State and optionally Phone, Email, Sales RM, Support RM and Engagement RM. It replaces the last list.' + (dir && dir.sup ? " " + dir.sup + " clients in the current list." : "") + '</div><input type="file" id="upSup" accept=".xlsx,.xls,.csv" aria-label="Upload the support team sold client list"></details>';
+    // status cards
+    const cnt = s => rows.filter(r => r.status === s).length, cards = [["", "All clients", rows.length]].concat(STATUSES.concat(["Unknown", NOT]).filter(s => STATUSES.includes(s) || cnt(s)).map(s => [s, s === NOT ? "Not in SRM file" : s, cnt(s)]));
+    h += '<div class="strip kp">' + cards.map(([k, t, n]) => '<button class="chip' + (dst.status === k ? " cb-on" : "") + '" data-cbdst="' + esc(k) + '" aria-pressed="' + (dst.status === k) + '"><span class="n">' + n.toLocaleString("en-IN") + '</span><span class="l">' + esc(t) + "</span></button>").join("") + "</div>";
+    // filters (no search box here: the top search box filters this list)
+    const uniq = f => [...new Set(rows.map(f).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    const cc = {}; rows.forEach(r => { if (r.city && (!dst.status || r.status === dst.status)) cc[r.city] = (cc[r.city] || 0) + 1; });
+    h += '<div class="cb-filters">' + sel("city", "City", Object.keys(cc).sort((a, b) => cc[b] - cc[a] || a.localeCompare(b)).map(c => [c, c + " (" + cc[c] + ")"])) + sel("state", "State", uniq(r => r.state)) + sel("rm", "Sales RM", uniq(r => r.salesRm)) +
+      sel("srm", "Primary SRM", uniq(r => r.priSrm)) + sel("plat", "Platform", uniq(r => r.platform)) + sel("src", "Source", uniq(r => r.src)) + (hasLeads ? sel("panel", "Sales panel", Object.keys(PANEL).map(k => [k, PANEL[k]])) : "") +
+      (xcols.length ? '<button class="btn small" data-cbdcols aria-pressed="' + dst.cols + '">' + (dst.cols ? "Hide the other SRM columns" : "Show all SRM columns (" + xcols.length + ")") + "</button>" : "") +
+      '<button class="btn small" data-cbdcsv>Download CSV</button>' + (Object.keys(dst).some(k => ["status", "city", "state", "rm", "srm", "plat", "panel", "src"].includes(k) && dst[k]) ? '<button class="btn small" data-cbdclear>Clear filters</button>' : "") + "</div>";
+    // the chosen city's references
+    if (dst.city) {
+      const tops = merged().filter(r => r.top && r.city === dst.city).sort((a, b) => a.top - b.top);
+      h += '<div class="card" style="margin-bottom:12px"><h3>Longest-standing Wylth users in ' + esc(dst.city) + '</h3><div class="sub">Approved users with us the longest. You may share these as references with prospects in ' + esc(dst.city) + '.</div><div class="cb-top">' +
+        (tops.length ? tops.map(r => '<div><div class="rk">#' + r.top + " \u00B7 with us " + esc(ageTxt(r.since)) + '</div><div class="nm">' + esc(r.partner) + '</div><div class="sub">' + esc(r.code) + " \u00B7 user since " + esc(dmy(r.since)) + (r.salesRm ? " \u00B7 Sales RM " + esc(r.salesRm) : "") + (r.priSrm ? " \u00B7 SRM " + esc(r.priSrm) : "") +
+          '</div><div style="margin-top:6px">' + (r.phone || r.email ? contactHtml(r) : '<span class="sub">No phone or email on file</span>') + "</div></div>").join("") : '<div class="sub">No Approved users with a user-since date in ' + esc(dst.city) + ".</div>") + "</div></div>";
+    } else {
+      const by = {}; merged().filter(r => r.status === "Approved" && r.city).forEach(r => { (by[r.city] ||= []).push(r); });
+      const list = Object.entries(by).map(([c, rs]) => ({ c, n: rs.length, st: rs[0].state, first: rs.find(r => r.top === 1) })).sort((a, b) => b.n - a.n).slice(0, 12);
+      h += '<details class="card" style="margin-bottom:12px"><summary style="cursor:pointer"><strong>References for a prospect:</strong> <span class="sub">pick a city above (or here) to see its 3 longest-standing Approved users with phone and email.</span></summary><div class="tablebox" style="margin-top:8px"><table><thead><tr><th>City</th><th>State</th><th class="num">Approved users</th><th>Longest-standing user</th><th>User since</th></tr></thead><tbody>' +
+        list.map(x => '<tr class="cb-click" data-cbdcity="' + esc(x.c) + '"><td>' + esc(x.c) + "</td><td>" + esc(x.st) + '</td><td class="num">' + x.n + "</td><td>" + esc(x.first ? x.first.partner : "") + "</td><td>" + esc(x.first ? dmy(x.first.since) : "") + "</td></tr>").join("") + "</tbody></table></div></details>";
+    }
+    // SRM file vs the sales panel
+    if (hasLeads && !D.empty) {
+      const base = filteredRows().filter(r => r.src !== "Sold list" && r.src !== "Support team list"), pc = { sold: 0, pipe: 0, none: 0 };
+      base.forEach(r => { pc[panelOf(r)]++; });
+      h += '<div class="sub" style="margin:0 0 8px">Of these ' + base.length.toLocaleString("en-IN") + " SRM-file partners: " + Object.keys(PANEL).map(k => '<a href="#" data-cbdpanel="' + k + '">' + esc(PANEL[k]) + " " + pc[k] + "</a>").join(" \u00B7 ") +
+        (manager() ? "" : " (matched against your own leads)") + "</div>";
+    }
+    // the table
+    let list = filteredRows();
+    const K = { partner: r => r.partner, city: r => r.city, state: r => r.state, status: r => r.status, since: r => r.since || "9999", rm: r => r.salesRm, srm: r => r.priSrm, plat: r => r.platform, sold: r => r.soldOn || "", src: r => r.src };
+    list = list.slice().sort((a, b) => dst.dir * String(K[dst.sort](a) || "").localeCompare(String(K[dst.sort](b) || "")) || String(a.partner).localeCompare(String(b.partner)));
+    lastList = list;
+    const xc = dst.cols ? xcols : [];
+    const heads = [["Client", "partner"], ["ARN", ""], ["City", "city"], ["State", "state"], ["Wylth status", "status"], ["User since", "since"], ["With us", ""], ["Sales RM", "rm"], ["Primary SRM", "srm"], ["Secondary SRM", ""], ["Engagement RM", ""], ["Platform", "plat"], ["Sold on", "sold"], ["Source", "src"]]
+      .concat(hasLeads ? [["Sales panel", ""]] : [], all ? [["Phone", ""], ["Email", ""]] : [], xc.map(c => [c, ""]));
+    h += '<div class="gridbar"><span class="sub">' + list.length.toLocaleString("en-IN") + " of " + rows.length.toLocaleString("en-IN") + " shown. Type in the search box at the top to find a client, ARN or RM. Click a heading to sort. \u2605 = one of the city's 3 longest-standing Approved users.</span></div>";
+    h += '<div class="tablebox full"><table><thead><tr>' + heads.map(([t, k]) => "<th>" + (k ? '<button class="hsort" data-cbdsort="' + k + '"' + (dst.sort === k ? ' aria-sort="' + (dst.dir > 0 ? "ascending" : "descending") + '"' : "") + ">" + esc(t) + '<span class="ar">' + (dst.sort === k ? (dst.dir > 0 ? "\u25B2" : "\u25BC") : "\u2195") + "</span></button>" : esc(t)) + "</th>").join("") + "</tr></thead><tbody>";
+    h += list.slice(0, dst.limit).map(r => {
+      let lc = "";
+      if (hasLeads) { const l = leadOf(r); lc = "<td>" + (!l ? '<span class="sub">' + (manager() ? "Not in panel" : "\u2014") + "</span>" : '<a href="#" data-cbdlead="' + esc(l.id) + '" style="color:' + (l.status === "sold" ? "#166534" : "#92400e") + '">' + esc((STAGE[l.status] || l.status) + (l.status === "sold" && l.sold && l.sold.date ? " \u00B7 " + dmy(l.sold.date) : "")) + "</a>") + "</td>"; }
+      return "<tr><td><strong>" + esc(r.partner) + "</strong>" + (r.top ? " \u2605" : "") + '</td><td class="mono">' + esc(r.code) + "</td><td>" + esc(r.city) + "</td><td>" + esc(r.state) + "</td><td>" + pill(r.status === NOT ? "Not in SRM file" : r.status) + '</td><td class="mono">' + esc(dmy(r.since)) +
+        "</td><td>" + esc(ageTxt(r.since)) + "</td><td>" + esc(r.salesRm) + "</td><td>" + esc(r.priSrm) + "</td><td>" + esc(r.secSrm) + "</td><td>" + esc(r.peRm) + "</td><td>" + esc(r.platform) + '</td><td class="mono">' + esc(r.soldOn ? dmy(r.soldOn) : "") + "</td><td>" + esc(r.src) + "</td>" + lc +
+        (all ? '<td class="mono">' + esc(r.phone || "") + "</td><td>" + esc(r.email || "") + "</td>" : "") + xc.map(c => { const v = xv(r, c, all); return '<td title="' + esc(v) + '">' + esc(v) + "</td>"; }).join("") + "</tr>";
+    }).join("") + (list.length ? "" : '<tr><td colspan="' + heads.length + '"><div class="empty">No client matches these filters.</div></td></tr>') + "</tbody></table>" +
+      (list.length > dst.limit ? '<button class="more" data-cbdmore>Show ' + Math.min(500, list.length - dst.limit) + " more of " + (list.length - dst.limit).toLocaleString("en-IN") + " remaining</button>" : "") + "</div></div>";
+    return h;
+  };
+  function csvDownload() {
+    const all = seeAll(), hasLeads = panelLeads().length > 0, xcols = D.xcols || [];
     const q = v => { const s = String(v == null ? "" : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-    const blob = new Blob(["\ufeff" + [heads, ...rows].map(r => r.map(q).join(",")).join("\n")], { type: "text/csv" });
-    const a = el("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove();
-  }
-  function contact(r) {
-    const w = el("span");
-    if (r.phone) { const a = el("a", "", r.phone); a.href = "tel:" + r.phone.replace(/\s/g, ""); w.append(a); }
-    if (r.phone && r.email) w.append(" · ");
-    if (r.email) { const a = el("a", "", r.email); a.href = "mailto:" + r.email; w.append(a); }
-    return w;
+    const heads = ["Client", "ARN", "City", "State", "Wylth status", "User since", "Years with us", "Sales RM", "Primary SRM", "Secondary SRM", "Engagement RM", "Platform", "Sold on", "Source", "City top 3"].concat(hasLeads ? ["Sales panel"] : [], ["Phone", "Email"], xcols);
+    const body = lastList.map(r => [r.partner, r.code, r.city, r.state, r.status, r.since, years(r.since), r.salesRm, r.priSrm, r.secSrm, r.peRm, r.platform, r.soldOn, r.src, r.top || ""]
+      .concat(hasLeads ? [PANEL[panelOf(r)]] : [], all || r.top ? [r.phone, r.email] : ["", ""], xcols.map(c => xv(r, c, all))));
+    const blob = new Blob(["\ufeff" + [heads, ...body].map(r => r.map(q).join(",")).join("\n")], { type: "text/csv" });
+    const a = el("a"); a.href = URL.createObjectURL(blob); a.download = "wylth-client-directory.csv"; document.body.append(a); a.click(); a.remove();
   }
   function upload() {
     const f = el("input"); f.type = "file"; f.accept = ".xlsx";
     f.onchange = async () => {
       const file = f.files && f.files[0]; if (!file) return;
-      view.prepend(el("p", "cb-muted", "Reading " + file.name + "…"));
+      alertMsg = "Reading " + file.name + "\u2026"; rerender();
       try {
         const j = await api("/api/clientbase/upload", { method: "POST", body: await file.arrayBuffer(), headers: { "X-File-Name": encodeURIComponent(file.name), "content-type": "application/octet-stream" } });
         alertMsg = j.rows + " partners loaded from sheet \u201C" + j.sheet + "\u201D (" + Object.entries(j.byStatus).map(([k, v]) => k + " " + v).join(", ") + "; " + j.withEmail + " with an email from the AMFI list).";
-        D = await api("/api/clientbase/list"); D.loaded = Date.now(); build(); draw(); rerender();
-      } catch (e) { alertMsg = "Upload failed: " + e.message; draw(); }
+        D = await api("/api/clientbase/list"); D.loaded = Date.now(); build(); mcache = null;
+      } catch (e) { alertMsg = "Upload failed: " + e.message; }
+      rerender();
     };
     f.click();
   }
-  let alertMsg = "";
-  function draw() {
-    const top0 = view.scrollTop;
-    view.replaceChildren();
-    const bar = el("div", "cb-bar"), right = el("div"), back = el("button", "", "Back to panel");
-    back.type = "button"; back.onclick = close;
-    const title = el("div"); title.append(el("h2", "", "Existing Wylth users"), el("div", "cb-muted", D.empty ? "No SRM Master File loaded yet." : "From " + D.file + " (" + D.sheet + "), loaded " + new Date(D.at).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) + ". " + D.rows.length + " partners."));
-    if (D.admin) { const u = el("button", "pri", D.empty ? "Upload SRM Master File" : "Upload a newer SRM Master File"); u.type = "button"; u.onclick = upload; right.append(u, " "); }
-    right.append(back); bar.append(title, right); view.append(bar);
-    if (alertMsg) { const p = el("p", "cb-card", alertMsg); view.append(p); }
-    if (D.empty) { view.append(el("p", "", D.admin ? "Upload the SRM Master File (Customer Success → SRM Master File.xlsx) to fill this page and the Wylth status filter in Sold clients." : "The admin has not uploaded the SRM Master File yet.")); return; }
-    const rows = D.rows;
-    // status cards
-    const kp = el("div", "cb-kpis"), cnt = s => rows.filter(r => r.status === s).length;
-    [["", "All partners", rows.length]].concat(STATUSES.concat(rows.some(r => r.status === "Unknown") ? ["Unknown"] : []).map(s => [s, s, cnt(s)])).forEach(([k, t, n]) => {
-      const d = el("div", "cb-card " + k + (st.status === k ? " on" : "")); d.append(el("div", "cb-muted", t), el("div", "cb-num", n.toLocaleString("en-IN")));
-      d.onclick = () => { st.status = k; st.limit = 300; draw(); }; kp.append(d);
-    });
-    view.append(kp);
-    // SRM vs Sold list: why the counts differ, and which partners to fix
-    const hasLeads = panelLeads().length > 0;
-    if (hasLeads) {
-      const base = rows.filter(r => !st.status || r.status === st.status), pc = { sold: 0, pipe: 0, none: 0 };
-      base.forEach(r => { pc[panelOf(r)]++; });
-      const sc = el("div", "cb-card"), chips = el("div"); chips.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 6px";
-      sc.append(el("h3", "", (st.status || "All") + " partners in the SRM file vs the sales panel"));
-      [["", "All (" + base.length + ")"]].concat(Object.keys(PANEL).map(k => [k, PANEL[k] + " (" + pc[k] + ")"])).forEach(([k, t]) => {
-        const b = el("button", st.panel === k ? "pri" : "", t); b.type = "button"; b.onclick = () => { st.panel = k; st.limit = 300; draw(); }; chips.append(b);
-      });
-      sc.append(chips, el("div", "cb-muted", D.admin
-        ? "The Sold list shows only leads marked Sold in the sales pipeline. The SRM file holds every partner Customer Success has onboarded since 2022. \u201CIn pipeline\u201D partners are live on Wylth but their lead still sits in Follow-up, Demo or Quotation: open the lead and mark it sold with the real payment dates. \u201CNot in the sales panel\u201D partners were onboarded before the panel or outside it, so they never had a lead."
-        : "Matched against your own leads only. \u201CIn pipeline\u201D partners are live on Wylth but your lead is not marked sold yet: open it and mark it sold with the real payment dates."));
-      view.append(sc);
-    }
-    // filters
-    const uniq = f => [...new Set(rows.map(f).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-    const cityCount = {}; rows.forEach(r => { if (r.city) cityCount[r.city] = (cityCount[r.city] || 0) + 1; });
-    const fl = el("div", "cb-filters"), set = k => v => { st[k] = v; st.limit = 300; draw(); };
-    fl.append(
-      select("Status", STATUSES.concat(["Unknown"]), st.status, set("status")),
-      select("City", Object.keys(cityCount).sort((a, b) => cityCount[b] - cityCount[a] || a.localeCompare(b)).map(c => [c, c + " (" + cityCount[c] + ")"]), st.city, set("city")),
-      select("State", uniq(r => r.state), st.state, set("state")),
-      select("Sales RM", uniq(r => r.salesRm), st.rm, set("rm")));
-    if (hasLeads) fl.append(select("Sales panel", Object.keys(PANEL).map(k => [k, PANEL[k]]), st.panel, set("panel")));
-    const sw = el("label", "", "Search"), si = el("input"); si.type = "search"; si.placeholder = "Partner, ARN, SRM"; si.value = st.q;
-    let t = 0; si.oninput = () => { clearTimeout(t); t = setTimeout(() => { st.q = si.value; st.limit = 300; draw(); const n = view.querySelector('input[type="search"]'); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 300); };
-    sw.append(si); fl.append(sw);
-    const exp = el("button", "", "Download CSV"); exp.type = "button"; fl.append(exp);
-    view.append(fl);
-    // longest-standing users of the chosen city
-    const topCard = el("div", "cb-card");
-    if (st.city) {
-      const tops = rows.filter(r => r.top && r.city === st.city).sort((a, b) => a.top - b.top);
-      topCard.append(el("h3", "", "Longest-standing Wylth users in " + st.city), el("div", "cb-muted", "Approved users with us the longest. You may share these as references with prospects in " + st.city + "."));
-      const g = el("div", "cb-top"); g.style.marginTop = "8px";
-      tops.forEach(r => {
-        const c = el("div"); c.append(el("div", "rk", "#" + r.top + " · with us " + ageTxt(r.since)), el("div", "nm", r.partner), el("div", "cb-muted", r.code + " · user since " + dmy(r.since) + (r.salesRm ? " · Sales RM " + r.salesRm : "") + (r.priSrm ? " · SRM " + r.priSrm : "")));
-        const ct = el("div"); ct.style.marginTop = "6px"; ct.append(r.phone || r.email ? contact(r) : el("span", "cb-muted", "No phone or email on file")); c.append(ct); g.append(c);
-      });
-      if (!tops.length) g.append(el("div", "cb-muted", "No Approved users with a user-since date in " + st.city + "."));
-      topCard.append(g);
-    } else {
-      topCard.append(el("h3", "", "Longest-standing users by city"), el("div", "cb-muted", "Pick a city (or click a row) to see its 3 longest-standing Approved users with their phone and email."));
-      const by = {}; rows.filter(r => r.status === "Approved" && r.city).forEach(r => { (by[r.city] ||= []).push(r); });
-      const list = Object.entries(by).map(([c, rs]) => ({ c, n: rs.length, state: rs[0].state, first: rs.filter(r => r.top === 1)[0] })).sort((a, b) => b.n - a.n).slice(0, 25);
-      const tb = el("table"), hr = el("tr"); ["City", "State", "Approved users", "Longest-standing user", "User since"].forEach((h, i) => hr.append(el("th", i === 2 ? "r" : "", h))); tb.append(hr);
-      list.forEach(x => { const tr = el("tr", "cb-click"); tr.onclick = () => { st.city = x.c; st.limit = 300; draw(); view.scrollTop = 0; };
-        [x.c, x.state, x.n, x.first ? x.first.partner : "", x.first ? dmy(x.first.since) : ""].forEach((v, i) => tr.append(el("td", i === 2 ? "r" : "", String(v)))); tb.append(tr); });
-      const sc = el("div"); sc.style.marginTop = "8px"; sc.append(tb); topCard.append(sc, el("div", "cb-muted", "Top 25 cities by Approved users. Use the City filter for the others."));
-    }
-    view.append(topCard);
-    // full list
-    const q = st.q.trim().toLowerCase();
-    let list = rows.filter(r => (!st.status || r.status === st.status) && (!st.city || r.city === st.city) && (!st.state || r.state === st.state) && (!st.rm || r.salesRm === st.rm) && (!hasLeads || !st.panel || panelOf(r) === st.panel) &&
-      (!q || [r.partner, r.code, r.arn, r.salesRm, r.priSrm, r.secSrm, r.peRm, r.city].some(v => String(v || "").toLowerCase().includes(q))));
-    const K = { partner: r => r.partner, city: r => r.city, since: r => r.since || "9999", status: r => r.status, rm: r => r.salesRm, srm: r => r.priSrm };
-    list = list.slice().sort((a, b) => st.dir * String(K[st.sort](a)).localeCompare(String(K[st.sort](b))));
-    const showC = D.admin || list.some(r => r.phone || r.email);
-    const heads = [["Partner", "partner"], ["ARN", ""], ["City", "city"], ["State", ""], ["Status", "status"], ["User since", "since"], ["With us", "since"], ["Sales RM", "rm"], ["Primary SRM", "srm"], ["Secondary SRM", ""], ["Platform", ""]].concat(hasLeads ? [["Sales panel", ""]] : [], showC ? [["Contact", ""]] : []);
-    const c = el("div", "cb-card"); c.append(el("h3", "", list.length.toLocaleString("en-IN") + " partner" + (list.length === 1 ? "" : "s")));
-    if (!D.admin) c.append(el("div", "cb-muted", "Phone and email show only for each city's 3 longest-standing Approved users."));
-    const tb = el("table"), hr = el("tr");
-    heads.forEach(([h, k]) => { const th = el("th", "", h + (k && st.sort === k && h !== "With us" ? (st.dir > 0 ? " ▲" : " ▼") : "")); if (k) th.onclick = () => { st.dir = st.sort === k ? -st.dir : 1; st.sort = k; draw(); }; hr.append(th); });
-    tb.append(hr);
-    list.slice(0, st.limit).forEach(r => {
-      const tr = el("tr"), td = (v, cls) => { const x = el("td", cls || ""); if (v instanceof Node) x.append(v); else x.textContent = v == null ? "" : String(v); tr.append(x); };
-      const p = el("span"); p.innerHTML = pill(r.status);
-      td(r.partner + (r.top ? " ★" : "")); td(r.code); td(r.city); td(r.state); td(p); td(dmy(r.since)); td(ageTxt(r.since)); td(r.salesRm); td(r.priSrm); td(r.secSrm); td(r.platform);
-      if (hasLeads) {
-        const l = leadOf(r), w = el("span");
-        if (!l) w.append(el("span", "cb-muted", D.admin ? "Not in panel" : "\u2014"));
-        else {
-          const a = el("a", "", (STAGE[l.status] || l.status) + (l.status === "sold" && l.sold && l.sold.date ? " \u00B7 " + dmy(l.sold.date) : ""));
-          a.href = "#"; a.title = "Open this lead"; a.style.color = l.status === "sold" ? "#166534" : "#92400e";
-          a.onclick = e => { e.preventDefault(); close(); try { openLead(l.id); } catch (x) { /* panel not ready */ } };
-          w.append(a);
-        }
-        td(w);
-      }
-      if (showC) td(r.phone || r.email ? contact(r) : "");
-      tb.append(tr);
-    });
-    const box = el("div"); box.style.overflowX = "auto"; box.append(tb); c.append(box);
-    if (list.length > st.limit) { const more = el("button", "", "Show more (" + (list.length - st.limit) + " left)"); more.type = "button"; more.onclick = () => { st.limit += 500; draw(); }; c.append(more); }
-    c.append(el("div", "cb-muted", "★ = one of the 3 longest-standing Approved users in that city."));
-    view.append(c);
-    exp.onclick = () => csv("wylth-existing-users.csv", ["Partner", "ARN", "City", "State", "Status", "User since", "Years with us", "Sales RM", "Primary SRM", "Secondary SRM", "PE RM", "Platform", "City top 3"].concat(hasLeads ? ["Sales panel", "Lead stage"] : [], showC ? ["Phone", "Email"] : []),
-      list.map(r => { const l = hasLeads ? leadOf(r) : null; return [r.partner, r.code, r.city, r.state, r.status, r.since, years(r.since), r.salesRm, r.priSrm, r.secSrm, r.peRm, r.platform, r.top || ""]
-        .concat(hasLeads ? [PANEL[panelOf(r)], l ? (STAGE[l.status] || l.status) : ""] : [], showC ? [r.phone, r.email] : []); }));
-    view.scrollTop = top0;
-  }
+  document.addEventListener("click", e => {
+    const t = e.target.closest && e.target.closest("[data-cbdst],[data-cbdsort],[data-cbdmore],[data-cbdcols],[data-cbdcsv],[data-cbdup],[data-cbdcity],[data-cbdlead],[data-cbdpanel],[data-cbdclear]");
+    if (!t) return;
+    const d = t.dataset; e.preventDefault();
+    if ("cbdst" in d) { dst.status = d.cbdst; dst.limit = 300; }
+    else if (d.cbdsort) { dst.dir = dst.sort === d.cbdsort ? -dst.dir : 1; dst.sort = d.cbdsort; }
+    else if ("cbdmore" in d) dst.limit += 500;
+    else if ("cbdcols" in d) dst.cols = !dst.cols;
+    else if ("cbdcsv" in d) return csvDownload();
+    else if ("cbdup" in d) return upload();
+    else if (d.cbdcity) { dst.city = d.cbdcity; dst.limit = 300; }
+    else if (d.cbdpanel) { dst.panel = d.cbdpanel; dst.limit = 300; }
+    else if ("cbdclear" in d) { ["status", "city", "state", "rm", "srm", "plat", "panel", "src"].forEach(k => { dst[k] = ""; }); dst.limit = 300; }
+    else if (d.cbdlead) { try { openLead(d.cbdlead); } catch (x) { /* panel not ready */ } return; }
+    rerender();
+  });
+  document.addEventListener("change", e => {
+    const t = e.target; if (!t || !t.dataset || !t.dataset.cbdf) return;
+    dst[t.dataset.cbdf] = t.value; dst.limit = 300; rerender();
+  });
 }
 export const CLIENT_JS = "(" + clientMain.toString() + ")();";
