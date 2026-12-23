@@ -64,6 +64,7 @@ let compiled = true; for (const s of scripts) { try { new vm.Script(s); } catch 
 ok(scripts.length > 0 && compiled, "panel scripts still compile");
 ok(html.includes('<script src="/clientbase.js"></script>'), "page loads /clientbase.js");
 ok(html.includes("window.CB_SOLD_SPECS()") && html.includes("window.CB_SOLD_KEEP(l)") && html.includes("window.CB_SOLD_BAR(all0)"), "Sold list has the Wylth status hooks");
+ok(CLIENT_JS.includes("In pipeline, not marked sold") && CLIENT_JS.includes("Not in the sales panel") && CLIENT_JS.includes("openLead(l.id)"), "Existing users shows where each partner sits in the sales panel");
 const js = await handle(makeEnv(kvE), "GET", "https://example.azurewebsites.net/clientbase.js", new Headers(), null);
 ok(js.status === 200 && /javascript/.test(js.headers["content-type"]), "/clientbase.js served");
 console.log(pass + " passed, " + fail + " failed"); process.exit(fail ? 1 : 0);
