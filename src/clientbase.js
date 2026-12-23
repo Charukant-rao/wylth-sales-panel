@@ -317,7 +317,7 @@ function clientMain() {
   function merged() {
     const dir = g.dir(), key = (D && D.rows ? D.rows.length + ":" + D.loaded : "0") + "|" + (dir ? dir.rows.length + ":" + (dir.full ? 1 : 0) : "0");
     if (mcache && mcache.key === key) return mcache.rows;
-    const out = (D && !D.empty ? D.rows : []).map(r => Object.assign({}, r, { src: "SRM file", soldOn: "" }));
+    const out = (D && !D.empty ? D.rows : []).map(r => Object.assign({}, r, { src: "SRM file", soldOn: "", city: tc(r.city), state: tc(r.state) }));
     const by = new Map(out.map(r => [r.arn, r]));
     (dir ? dir.rows : []).forEach(d => {
       const a = arnNo(d.arn), r = a && by.get(a);

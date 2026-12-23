@@ -12,7 +12,7 @@ const SRM = { rows: [
   P("104", "Fourth Pune", "Pune", "Approved", "2022-01-01", "+91 9000000104"),
   P("105", "Old Inactive Pune", "Pune", "Inactive", "2018-01-01", "+91 9000000105"),
   P("201", "Only Jaipur", "Jaipur", "Approved", "2023-05-01", "+91 9000000201"),
-  P("301", "No City Partner", "", "Approved", "2015-01-01", "+91 9000000301")
+  P("301", "No City Partner", "Null", "Approved", "2015-01-01", "+91 9000000301")
 ], xcols: ["Wylth AI", "Remarks"] };
 const DIRROWS = [{ name: "Fourth Pune", arn: "ARN-104", city: "pune", state: "Maharashtra", date: "2024-02-02", src: "Panel" },
   { name: "Sold Not In File", arn: "ARN-999", city: "poona", state: "maharashtra", phone: "+91 9000000999", email: "sold@example.com", date: "2025-03-03", src: "Panel" }];
@@ -51,6 +51,7 @@ ok(h.includes("Longest-standing Wylth users in Pune"), "RM: picking Pune shows i
 const card = h.slice(h.indexOf("Longest-standing Wylth users in Pune"), h.indexOf('class="gridbar"'));
 ok(["9000000101", "9000000102", "9000000103"].every(n => card.includes(n)) && !card.includes("9000000104") && !card.includes("9000000105"), "RM: contacts only for Pune's 3 oldest Approved users (not the 4th, not Inactive)");
 ok(phones(h).length === 3, "RM: those 3 are the only phones on the page");
+ok(!/>Null \(/.test(h), "a city stored as NULL is left blank, not listed as a city");
 ok(h.includes("Sold Not In File"), "a sold client spelt \"poona\" counts as Pune");
 await p.fire("click", { cbdst: "Approved" }); h = p.ctx.window.CB_DIR_HTML();
 ok(h.includes("Second Pune") && !h.includes("Old Inactive Pune") && !h.includes("Sold Not In File"), "Approved card filters to Approved users only");
