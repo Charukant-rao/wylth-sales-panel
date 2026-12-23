@@ -220,7 +220,7 @@ export async function conversionRoute(env, u, method, headers, bodyBuf, panelFet
       const stages = new Map((first.pipelines || []).flatMap(p => (p.stages || []).map(s => [s.id, s.name])));
       const data = build(formLeads(await loadSubmissions(env)), snapLeads, first.quotes, first.pays, first.users || [], stages);
       await markNewOrExisting(env, data.conversions);
-      return out(200, { ...data, spend: await readSpend(env), canEditSpend, ...(admin ? await editorInfo(env, first.users || []) : {}), sources: SOURCES, at: new Date().toISOString() });
+      return out(200, { ...data, spend: await readSpend(env), canEditSpend, ...(admin ? await editorInfo(env, first.users || []) : {}), sources: SOURCES, sales_from: SALES_FROM, at: new Date().toISOString() });
     }
     return out(404, { error: "Not found." });
   } catch (e) {
@@ -299,7 +299,7 @@ function clientMain() {
       if (onRow) { tr.className = "lc-click" + (picked === row[0] ? " lc-picked" : ""); tr.onclick = () => onRow(row, n); }
       t.append(tr);
     });
-    if (!rows.length) { const tr = el("tr"), td = el("td", "lc-muted", "Nothing for this month yet."); td.colSpan = heads.length; tr.append(td); t.append(tr); }
+    if (!rows.length) { const tr = el("tr"), td = el("td", "lc-muted", month === "all" ? "Nothing yet." : "Nothing for this month yet."); td.colSpan = heads.length; tr.append(td); t.append(tr); }
     card.append(t);
   }
   function card(title, note) { const c = el("div", "lc-card"); c.append(el("h3", "", title)); if (note) c.append(el("p", "lc-muted", note)); overlay.append(c); return c; }
@@ -355,30 +355,37 @@ function clientMain() {
   }
   function render() {
     const months = [...new Set(data.leads.map(l => l.month))].sort().reverse();
-    if (!months.includes(month)) month = months[0] || "";
+    if (month !== "all" && !months.includes(month)) month = months[0] || "";
+    const all = month === "all", inPeriod = m => all || m === month;
     const pick = el("select");
-    months.forEach(m => { const o = el("option", "", monthName(m)); o.value = m; pick.append(o); });
+    pick.setAttribute("aria-label", "Month");
+    [["all", "All months"], ...months.map(m => [m, monthName(m)])].forEach(([v, t]) => { const o = el("option", "", t); o.value = v; pick.append(o); });
     pick.value = month;
     pick.onchange = () => { month = pick.value; render(); };
     host();
     const top = window.scrollY;
     overlay.replaceChildren(header(pick));
 
-    const leads = data.leads.filter(l => l.month === month);
-    const sold = data.conversions.filter(c => c.sale_month === month);
-    const bought = data.conversions.filter(c => c.lead_date.slice(0, 7) === month);
-    const spend = data.spend.filter(s => s.month === month);
+    // a client sold in two months has a row in each; count each client once
+    const clients = rows => new Set(rows.map(c => c.client + "|" + c.lead_date)).size;
+    const salesFrom = data.sales_from || "2026-11";
+    const when = all ? "in all months" : "this month";
+    const leads = data.leads.filter(l => inPeriod(l.month));
+    const sold = data.conversions.filter(c => inPeriod(c.sale_month));
+    const bought = data.conversions.filter(c => inPeriod(c.lead_date.slice(0, 7)));
+    const spend = data.spend.filter(s => inPeriod(s.month));
     const spent = sum(spend, s => s.spend);
     const adSales = sum(sold.filter(c => c.source !== "Web organic"), c => c.base_amount);
+    const soldAll = all ? sum(Object.keys(data.sold).filter(m => m >= salesFrom), m => data.sold[m]) : data.sold[month] || 0;
     const kpis = el("div", "lc-kpis");
-    [["Leads received", leads.length], ["Converted this month", sold.length], ["Conversion rate", pct(bought.length, leads.length)], ["Amount received", inr(sum(sold, c => c.received))], ["Ad spend", spent ? inr(spent) : "Not entered"], ["Ad ROI", roi(adSales, spent)]].forEach(([k, v]) => {
+    [["Leads received", leads.length], ["Converted " + when, clients(sold)], ["Conversion rate", pct(clients(bought), leads.length)], ["Amount received", inr(sum(sold, c => c.received))], ["Ad spend", spent ? inr(spent) : "Not entered"], ["Ad ROI", roi(adSales, spent)]].forEach(([k, v]) => {
       const c = el("div", "lc-card"); c.append(el("div", "lc-muted", k), el("div", "lc-num", String(v))); kpis.append(c);
     });
-    overlay.append(el("p", "", sold.length + " of " + (data.sold[month] || 0) + " clients sold in " + monthName(month) + " came from Web, Meta or Google Ads leads, with " + inr(sum(sold, c => c.received)) + " received from them."), kpis);
+    overlay.append(el("p", "", sold.length + " of " + soldAll + " sales " + (all ? "since " + monthName(salesFrom) : "in " + monthName(month)) + " came from Web, Meta or Google Ads leads, with " + inr(sum(sold, c => c.received)) + " received from them."), kpis);
 
-    table(card("By source"), ["Source", "Leads", "Bought so far", "Conversion", "Sold this month", "Amount received", "Ad spend"], data.sources.map(s => {
-      const L = leads.filter(l => l.source === s).length, S = sold.filter(c => c.source === s), B = bought.filter(c => c.source === s).length;
-      return [s, L, B, pct(B, L), S.length, inr(sum(S, c => c.received)), s === "Web organic" ? "" : inr(sum(spend.filter(x => x.platform === s), x => x.spend))];
+    table(card("By source"), ["Source", "Leads", "Bought so far", "Conversion", "Sold " + when, "Amount received", "Ad spend"], data.sources.map(s => {
+      const L = leads.filter(l => l.source === s).length, S = sold.filter(c => c.source === s), B = clients(bought.filter(c => c.source === s));
+      return [s, L, B, pct(B, L), clients(S), inr(sum(S, c => c.received)), s === "Web organic" ? "" : inr(sum(spend.filter(x => x.platform === s), x => x.spend))];
     }), [1, 2, 3, 4, 5, 6]);
 
     const chart = card("Leads received each month, by source", "Lead data starts in October 2026."), bars = el("div", "lc-chart"), key = el("div", "lc-key");
@@ -396,16 +403,16 @@ function clientMain() {
     });
     chart.append(key, bars);
 
-    table(card("Converted leads", "Clients sold this month who first came in through a Web, Meta or Google Ads form."), ["Client", "Source", "Channel", "Type", "Lead received", "Converted", "Days", "RM", "Before GST", "Received"],
+    table(card("Converted leads", "Clients sold " + when + " who first came in through a Web, Meta or Google Ads form."), ["Client", "Source", "Channel", "Type", "Lead received", "Converted", "Days", "RM", "Before GST", "Received"],
       sold.slice().sort((a, b) => b.sale_date.localeCompare(a.sale_date)).map(c => [c.client, c.source, c.channel, c.type, c.lead_date, c.sale_date, c.days_to_convert, c.rm, inr(c.base_amount), inr(c.received)]), [6, 8, 9]);
 
     const names = [...new Set([...data.rms, ...leads.map(l => l.rm), ...sold.map(c => c.rm)])].filter(n => n !== "Not assigned");
     const rmRows = names.map(n => {
       const L = leads.filter(l => l.rm === n), S = sold.filter(c => c.rm === n);
-      return [n, L.length, ...data.sources.map(s => L.filter(l => l.source === s).length), S.length, pct(S.length, L.length), inr(sum(S, c => c.received))];
+      return [n, L.length, ...data.sources.map(s => L.filter(l => l.source === s).length), clients(S), pct(clients(S), L.length), inr(sum(S, c => c.received))];
     }).sort((a, b) => b[5] - a[5] || b[1] - a[1] || a[0].localeCompare(b[0]));
     const none = leads.filter(l => l.rm === "Not assigned"), noneSold = sold.filter(c => c.rm === "Not assigned");
-    rmRows.push(["Not assigned", none.length, ...data.sources.map(s => none.filter(l => l.source === s).length), noneSold.length, pct(noneSold.length, none.length), inr(sum(noneSold, c => c.received))]);
+    rmRows.push(["Not assigned", none.length, ...data.sources.map(s => none.filter(l => l.source === s).length), clients(noneSold), pct(clients(noneSold), none.length), inr(sum(noneSold, c => c.received))]);
     table(card("By RM", "Click an RM to see their leads below."), ["RM", "Leads", "Web", "Meta", "Google", "Converted", "Conversion", "Received"], rmRows, [1, 2, 3, 4, 5, 6, 7], row => { rmPick = rmPick === row[0] ? "" : row[0]; render(); }, rmPick);
 
     leadsByRm(names);
@@ -426,13 +433,15 @@ function clientMain() {
       "Converted: a lead whose client is Sold in the panel, matched by contact, email or phone. October 2026 sales are not matched because they were bulk imported.",
       "New lead means the form created the contact; Existing contact means they were already in GHL.",
       "Before GST: the amount received with the 18% GST taken out (received / 1.18). Received: the payment recorded in the panel, or the upfront amount.",
-      "Conversion rate: the share of the month's leads that have bought so far. ROI: (ad sales before GST minus spend) divided by spend."
+      "Conversion rate: the share of the period's leads that have bought so far, each client counted once. ROI: (ad sales before GST minus spend) divided by spend.",
+      "All months: every lead since October 2026 and every matched sale since " + monthName(salesFrom) + ".",
+      "Why the Performance tab shows more leads: its New leads count every lead card created in the month for each RM (uploads, imports, ARN claims and forms alike), by the card's created date, and leaves out unassigned leads. This page counts only form leads, once per person, by the date of their first form, including unassigned ones. Performance's sales and revenue also include clients who did not come from a form, and its revenue is counted by payment date with GST taken out."
     ].join(" "));
     window.scrollTo(0, top);
   }
   // Each RM's form leads and what became of each one, with RM / outcome / period filters
   function leadsByRm(names) {
-    const pool = allMonths ? data.leads : data.leads.filter(l => l.month === month);
+    const pool = allMonths || month === "all" ? data.leads : data.leads.filter(l => l.month === month);
     const rms = [...new Set([...names, ...pool.map(l => l.rm)])].filter(n => n && n !== "Not assigned").sort((a, b) => a.localeCompare(b)).concat(["Not assigned"]);
     if (rmPick && !rms.includes(rmPick)) rms.unshift(rmPick);
     const byRm = pool.filter(l => !rmPick || l.rm === rmPick);
@@ -444,7 +453,7 @@ function clientMain() {
       el("strong", "", "Leads and what happened to them"),
       sel([["", "All RMs"], ...rms.map(n => [n, n])], rmPick, v => { rmPick = v; render(); }, "RM"),
       sel([["", "Every outcome"], ["Sold", "Sold"], ["Open", "Still open"], ["Lost", "Lost"], ["Not in panel", "Not in the panel"]], outPick, v => { outPick = v; render(); }, "Outcome"),
-      sel([["m", "Leads received in " + monthName(month)], ["all", "All months"]], allMonths ? "all" : "m", v => { allMonths = v === "all"; render(); }, "Period"));
+      month === "all" ? "" : sel([["m", "Leads received in " + monthName(month)], ["all", "All months"]], allMonths ? "all" : "m", v => { allMonths = v === "all"; render(); }, "Period"));
     c.append(bar, el("p", "lc-muted", (rmPick || "All RMs") + ": " + byRm.length + " lead" + (byRm.length === 1 ? "" : "s") + " · " + count("Sold") + " sold · " + count("Open") + " still open · " + count("Lost") + " lost" + (count("Not in panel") ? " · " + count("Not in panel") + " not in the panel" : "") + ". Pick an RM here or click one in the table above."));
     const t = el("table"), head = el("tr");
     ["Name", "ARN", "Mobile", "Lead received", "Source", "RM", "What happened", "Status / stage", "Next follow-up", "Last remark"].forEach(h => head.append(el("th", "", h)));
@@ -461,7 +470,7 @@ function clientMain() {
   }
   function spendForm(campaigns, redraw) {
     const f = el("form", "lc-bar"), left = el("div"), m = el("input"), p = el("select"), c = el("input"), s = el("input"), save = el("button", "", "Save spend"), msg = el("span", "lc-muted"), list = el("datalist");
-    m.type = "month"; m.value = month; m.required = true;
+    m.type = "month"; m.value = month === "all" || !month ? new Date().toISOString().slice(0, 7) : month; m.required = true;
     ["Meta Ads", "Google Ads"].forEach(x => p.append(el("option", "", x)));
     list.id = "lc-campaigns"; campaigns.forEach(x => { const o = el("option"); o.value = x; list.append(o); });
     c.placeholder = "Campaign name"; c.setAttribute("list", list.id); c.required = true; c.size = 36;
