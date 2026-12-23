@@ -64,6 +64,16 @@ ok(r.status === 400, "a payment above the total is refused", JSON.stringify(r.bo
 r = await act({ action: "payadd", id: "o-2", amount: 0 });
 ok(r.status === 400, "an empty payment is refused");
 
+// mark as sold with two dated payments (Futuregraph case: 3 Sep 50,000 at sale, 5 Nov 20,000 balance)
+r = await act({ action: "sold", id: "o-1", date: "2026-09-03", recvOn: "2026-09-03", upfront: 70000, renewal: 0, paid: 70000, hist: [{ d: "2026-11-05", a: 20000, note: "Balance" }, { d: "2026-09-03", a: 50000, note: "At sale" }], tds: 0, tdsPct: 0, sched: [] });
+ok(r.status === 200 && r.body.pay && r.body.pay.hist.length === 2 && r.body.pay.hist[0].d === "2026-09-03" && r.body.pay.hist[1].d === "2026-11-05" && r.body.pay.paid === 70000, "sold with dated payments keeps both dates", JSON.stringify(r.body).slice(0, 300));
+r = await act({ action: "sold", id: "o-1", date: "2026-09-03", upfront: 70000, paid: 70000, hist: [{ d: "2026-09-03", a: 50000 }], sched: [] });
+ok(r.status === 400, "payments that don't add up to the amount received are refused", JSON.stringify(r.body).slice(0, 160));
+r = await act({ action: "sold", id: "o-1", date: "2026-09-03", upfront: 70000, paid: 70000, hist: [{ d: "2099-01-01", a: 70000 }], sched: [] });
+ok(r.status === 400, "a payment dated in the future is refused");
+r = await act({ action: "payhist", id: "o-1", hist: [{ d: "2026-09-03", a: 50000, note: "At sale" }, { d: "2026-11-06", a: 20000, note: "Balance" }] });
+ok(r.status === 200, "the client's own RM can correct a payment date", JSON.stringify(r.body).slice(0, 200));
+
 // page scripts still compile, and carry the new rules
 const pkv = { async get() { return null; }, async getWithMetadata() { return { value: null, metadata: null }; }, async put() {}, async delete() {} };
 const page = await handle(makeEnv(pkv), "GET", "https://example.azurewebsites.net/", new Headers(), null);
