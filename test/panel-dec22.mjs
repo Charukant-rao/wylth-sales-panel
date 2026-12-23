@@ -74,6 +74,18 @@ ok(r.status === 400, "a payment dated in the future is refused");
 r = await act({ action: "payhist", id: "o-1", hist: [{ d: "2026-09-03", a: 50000, note: "At sale" }, { d: "2026-11-06", a: 20000, note: "Balance" }] });
 ok(r.status === 200, "the client's own RM can correct a payment date", JSON.stringify(r.body).slice(0, 200));
 
+// sale date = first payment date
+r = await act({ action: "sold", id: "o-1", date: "2026-11-05", upfront: 70000, renewal: 0, paid: 70000, hist: [{ d: "2026-11-05", a: 20000 }, { d: "2026-09-03", a: 50000 }], tds: 0, tdsPct: 0, sched: [] });
+ok(r.status === 200 && r.body.sold && r.body.sold.date === "2026-09-03", "the sale date is the first payment's date, not the date typed", JSON.stringify(r.body.sold));
+r = await act({ action: "sold", id: "o-1", date: "2026-12-01", recvOn: "2026-10-10", upfront: 11800, renewal: 0, paid: 11800, tds: 0, tdsPct: 0, sched: [] });
+ok(r.status === 200 && r.body.sold.date === "2026-10-10" && r.body.pay.hist[0].d === "2026-10-10", "one payment: the sale date is the day it was received", JSON.stringify(r.body.sold));
+r = await act({ action: "soldamt", id: "o-1", amount: 23600 });
+ok(r.status === 200 && /23,600/.test(r.body.remark || ""), "sale amount can be set from Reconcile", JSON.stringify(r.body).slice(0, 160));
+r = await act({ action: "soldamt", id: "o-1", amount: 100 });
+ok(r.status === 400, "a sale amount below what was received is refused");
+r = await act({ action: "payhist", id: "o-1", hist: [{ d: "2026-08-01", a: 11800, note: "At sale" }] });
+{ const cfg = JSON.parse(kv.get("cfg") || "{}"); ok(r.status === 200 && cfg.soldDates && cfg.soldDates["o-1"] === "2026-08-01", "an earlier payment moves the sale date to it", JSON.stringify(cfg.soldDates)); }
+
 // page scripts still compile, and carry the new rules
 const pkv = { async get() { return null; }, async getWithMetadata() { return { value: null, metadata: null }; }, async put() {}, async delete() {} };
 const page = await handle(makeEnv(pkv), "GET", "https://example.azurewebsites.net/", new Headers(), null);
@@ -101,6 +113,7 @@ ok(html.indexOf('id="newNoteFu"') < html.indexOf('<textarea id="newNote"'), "nex
     ok(f.soldNetP(mg, d => d.slice(0, 7) === "2026-12") === 40125 && f.soldNetP(mg, d => d.slice(0, 7) === "2026-10") === 42373, "balance counts as December sales, first part as October");
     ok(f.soldNetP({ sold: { date: "2026-10-15", upfront: 11800 }, prec: null }, d => d.slice(0, 7) === "2026-10") === 10000, "no payment record: whole amount in the sale month");
   }
+  ok(html.includes("function saleFromPay(l)") && html.includes("Fix it here") && html.includes("Where it comes from"), "Reconcile has where-it-comes-from and fix-it-here columns");
   ok(html.includes("data-pasave") && html.includes(">Cross-sell</button>"), "Sold list has Add payment and Cross-sell buttons");
   ok(html.includes('u.role==="lead"||u.alsoHead'), "the sales head can be picked as a client's RM");
   ok(html.includes("recon:viewRecon") && html.includes('"incentive","recon","calls"'), "Reconcile tab is under Performance");
