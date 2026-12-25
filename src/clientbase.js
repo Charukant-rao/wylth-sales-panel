@@ -241,6 +241,14 @@ function clientMain() {
   }
   const recOf = l => { if (!maps || !l) return null; const a = arnNo(l.arn); return (a && a.length >= 3 && maps.arn.get(a)) || (D.admin && maps.phone.get(ph10(l.phone))) || null; };
   const statusOfLead = l => { const r = recOf(l); return r ? r.status : NOT; };
+  // Sale date rule (Arpit, 25 Dec): a sold client found in the Client directory (SRM file, matched by ARN so every login
+  // sees the same) takes its onboarding date there as the sale date. Payments keep their own dates.
+  window.CB_SINCE = l => {
+    if (!maps || !l) return "";
+    const a = arnNo(l.arn), r = a && a.length >= 3 && maps.arn.get(a), d = r && r.since || "";
+    return /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= "2015-01-01" && d <= new Date().toISOString().slice(0, 10) ? d : "";
+  };
+  const applySince = () => { try { if (typeof saleFromPay === "function") panelLeads().forEach(l => { if (l.status === "sold") saleFromPay(l); }); } catch (e) { /* panel not ready */ } };
   const pill = s => '<span class="cb-pill cb-' + esc(String(s).split(" ")[0]) + '">' + esc(s) + "</span>";
 
   // ---- the other way round: where each SRM partner sits in the sales panel (Sold list / pipeline / not there) ----
@@ -289,7 +297,7 @@ function clientMain() {
 
   async function load() {
     try { D = await api("/api/clientbase/list"); } catch (e) { return; }
-    D.loaded = Date.now(); build(); mcache = null;
+    D.loaded = Date.now(); build(); applySince(); mcache = null;
     if (!document.getElementById("cb-style")) { const s = style(); s.id = "cb-style"; document.head.append(s); }
     rerender();
   }
@@ -322,7 +330,7 @@ function clientMain() {
     (dir ? dir.rows : []).forEach(d => {
       const a = arnNo(d.arn), r = a && by.get(a);
       if (r) {
-        r.src = "SRM file + Sold list"; if (d.date && !r.soldOn) r.soldOn = d.date;
+        r.src = "SRM file + Sold list"; if (!r.soldOn) r.soldOn = r.since || d.date || "";
         ["phone", "email"].forEach(f => { if (!r[f] && d[f]) r[f] = d[f]; });
         if (!r.city && d.city) r.city = tc(d.city); if (!r.state && d.state) r.state = tc(d.state);
         return;
@@ -421,7 +429,7 @@ function clientMain() {
       try {
         const j = await api("/api/clientbase/upload", { method: "POST", body: await file.arrayBuffer(), headers: { "X-File-Name": encodeURIComponent(file.name), "content-type": "application/octet-stream" } });
         alertMsg = j.rows + " partners loaded from sheet \u201C" + j.sheet + "\u201D (" + Object.entries(j.byStatus).map(([k, v]) => k + " " + v).join(", ") + "; " + j.withEmail + " with an email from the AMFI list).";
-        D = await api("/api/clientbase/list"); D.loaded = Date.now(); build(); mcache = null;
+        D = await api("/api/clientbase/list"); D.loaded = Date.now(); build(); applySince(); mcache = null;
       } catch (e) { alertMsg = "Upload failed: " + e.message; }
       rerender();
     };

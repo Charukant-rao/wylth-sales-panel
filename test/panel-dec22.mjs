@@ -121,4 +121,15 @@ ok(html.indexOf('id="newNoteFu"') < html.indexOf('<textarea id="newNote"'), "nex
   const lv = await (await import("node:fs/promises")).readFile(new URL("../src/leadviews.js", import.meta.url), "utf8");
   ok(lv.includes("#tabs,.tabs{flex-wrap:wrap!important") && lv.includes("z-index:auto!important"), "tabs wrap and header buttons stay under pop-ups");
 }
+{
+  // 25 Dec: a sold client found in the Client directory takes its onboarding date as the sale date (made-up data)
+  const h = html.match(/function saleFromPay\(l\)\{[^]*?\}(?=function payParts)/);
+  const f = h && new Function("window", h[0] + ";return saleFromPay")({ CB_SINCE: l => l.arn === "ARN-999999" ? "2025-03-10" : "" });
+  const a = { arn: "ARN-999999", sold: { date: "2025-01-02" }, prec: { hist: [{ d: "2025-01-02", a: 10000 }] } };
+  const b = { arn: "", sold: { date: "2026-12-20" }, prec: { hist: [{ d: "2026-12-05", a: 5000 }] } };
+  if (f) { f(a); f(b); }
+  ok(!!f && a.sold.date === "2025-03-10" && a.sold.date0 === "2025-01-02" && a.sold.dsrc === "dir", "client in the Client directory: sale date = its onboarding date", JSON.stringify(a.sold));
+  ok(!!f && b.sold.date === "2026-12-05", "client not in the directory keeps the first payment date", JSON.stringify(b.sold));
+  ok(html.includes("Client directory (SRM file)"), "Reconcile explains a GHL date that differs from the Client directory");
+}
 console.log(pass + " passed, " + fail + " failed"); process.exit(fail ? 1 : 0);

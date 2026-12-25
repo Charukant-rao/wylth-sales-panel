@@ -78,4 +78,7 @@ ok(html.includes('if(typeof window.CB_DIR_HTML==="function")return window.CB_DIR
 ok(!html.includes('searchBar("leadQ"'), "All leads has no search box of its own");
 const js = await handle(makeEnv(kvE), "GET", "https://example.azurewebsites.net/clientbase.js", new Headers(), null);
 ok(js.status === 200 && /javascript/.test(js.headers["content-type"]), "/clientbase.js served");
+// 25 Dec: the Client directory's onboarding date is the sale date in the Sold list (matched by ARN only)
+ok(CLIENT_JS.includes("window.CB_SINCE") && CLIENT_JS.includes("applySince()"), "Client directory hands its onboarding dates to the Sold list");
+ok(CLIENT_JS.includes("r.soldOn = r.since || d.date"), "Client directory shows the same sold date as the Sold list");
 console.log(pass + " passed, " + fail + " failed"); process.exit(fail ? 1 : 0);
