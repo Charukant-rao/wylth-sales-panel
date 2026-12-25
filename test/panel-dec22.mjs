@@ -86,6 +86,22 @@ ok(r.status === 400, "a sale amount below what was received is refused");
 r = await act({ action: "payhist", id: "o-1", hist: [{ d: "2026-08-01", a: 11800, note: "At sale" }] });
 { const cfg = JSON.parse(kv.get("cfg") || "{}"); ok(r.status === 200 && cfg.soldDates && cfg.soldDates["o-1"] === "2026-08-01", "an earlier payment moves the sale date to it", JSON.stringify(cfg.soldDates)); }
 
+// 25 Dec: one Payments window sets the total deal value and the dated balance instalments (Retire Early case:
+// 20,000 paid in October, balance still to come)
+const fut = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+r = await act({ action: "payadd", id: "o-1", amount: 0, total: 30000, sched: [{ d: fut(20), a: 10000 }, { d: fut(50), a: 8200 }] });
+ok(r.status === 200 && r.body.pay.total === 30000 && r.body.pay.paid === 11800 && r.body.pay.hist.length === 1 && r.body.pay.sched.length === 2 && r.body.pay.sched[1].a === 8200,
+  "total deal value raised with two dated balance instalments, no new payment", JSON.stringify(r.body).slice(0, 300));
+ok(/Total deal value changed from .*11,800 to .*30,000/.test(r.body.remark || ""), "the change is noted on the client", r.body.remark);
+r = await act({ action: "payadd", id: "o-1", amount: 0, total: 30000, sched: [{ d: fut(20), a: 5000 }] });
+ok(r.status === 400, "instalments that don't add up to the balance are refused", JSON.stringify(r.body).slice(0, 160));
+r = await act({ action: "payadd", id: "o-1", amount: 0, total: 30000, sched: [{ d: "2026-01-01", a: 18200 }] });
+ok(r.status === 400, "a balance instalment dated in the past is refused");
+r = await act({ action: "payadd", id: "o-1", amount: 0, total: 5000 });
+ok(r.status === 400, "a total below what was already received is refused");
+r = await act({ action: "payadd", id: "o-1", amount: 10000, on: fut(0), total: 30000, sched: [{ d: fut(50), a: 8200 }] });
+ok(r.status === 200 && r.body.pay.paid === 21800 && r.body.pay.hist.length === 2 && r.body.pay.sched.length === 1 && r.body.pay.sched[0].a === 8200, "first instalment received; the rest stays due", JSON.stringify(r.body.pay));
+
 // page scripts still compile, and carry the new rules
 const pkv = { async get() { return null; }, async getWithMetadata() { return { value: null, metadata: null }; }, async put() {}, async delete() {} };
 const page = await handle(makeEnv(pkv), "GET", "https://example.azurewebsites.net/", new Headers(), null);
