@@ -86,6 +86,51 @@ ok(r.status === 400, "a sale amount below what was received is refused");
 r = await act({ action: "payhist", id: "o-1", hist: [{ d: "2026-08-01", a: 11800, note: "At sale" }] });
 { const cfg = JSON.parse(kv.get("cfg") || "{}"); ok(r.status === 200 && cfg.soldDates && cfg.soldDates["o-1"] === "2026-08-01", "an earlier payment moves the sale date to it", JSON.stringify(cfg.soldDates)); }
 
+// 25 Dec: one Payments window sets the total deal value and the dated balance instalments (Retire Early case:
+// 20,000 paid in October, balance still to come)
+const fut = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+r = await act({ action: "payadd", id: "o-1", amount: 0, total: 30000, sched: [{ d: fut(20), a: 10000 }, { d: fut(50), a: 8200 }] });
+ok(r.status === 200 && r.body.pay.total === 30000 && r.body.pay.paid === 11800 && r.body.pay.hist.length === 1 && r.body.pay.sched.length === 2 && r.body.pay.sched[1].a === 8200,
+  "total deal value raised with two dated balance instalments, no new payment", JSON.stringify(r.body).slice(0, 300));
+ok(/Total deal value changed from .*11,800 to .*30,000/.test(r.body.remark || ""), "the change is noted on the client", r.body.remark);
+r = await act({ action: "payadd", id: "o-1", amount: 0, total: 30000, sched: [{ d: fut(20), a: 5000 }] });
+ok(r.status === 400, "instalments that don't add up to the balance are refused", JSON.stringify(r.body).slice(0, 160));
+r = await act({ action: "payadd", id: "o-1", amount: 0, total: 30000, sched: [{ d: "2026-01-01", a: 18200 }] });
+ok(r.status === 400, "a balance instalment dated in the past is refused");
+r = await act({ action: "payadd", id: "o-1", amount: 0, total: 5000 });
+ok(r.status === 400, "a total below what was already received is refused");
+r = await act({ action: "payadd", id: "o-1", amount: 10000, on: fut(0), total: 30000, sched: [{ d: fut(50), a: 8200 }] });
+ok(r.status === 200 && r.body.pay.paid === 21800 && r.body.pay.hist.length === 2 && r.body.pay.sched.length === 1 && r.body.pay.sched[0].a === 8200, "first instalment received; the rest stays due", JSON.stringify(r.body.pay));
+
+// 25 Dec: a save keeps the Client directory's onboarding date as the stored sale date, so Reconcile does not flag the
+// client again; payments keep their own dates (made-up data)
+{
+  const stored = id => (JSON.parse(kv.get("cfg") || "{}").soldDates || {})[id];
+  const dir = (arn, since) => kv.set("srmbase", JSON.stringify({ rows: [{ arn, since }] }));
+  dir("153821", "2025-03-10");
+  r = await act({ action: "payhist", id: "o-2", hist: [{ d: "2026-10-15", a: 50000 }, { d: "2026-12-20", a: 40000 }] });
+  ok(r.status === 200 && stored("o-2") === "2025-03-10" && r.body.pay.hist[0].d === "2026-10-15", "correcting payments keeps the directory date", stored("o-2"));
+  r = await act({ action: "solddate", id: "o-2", date: "2026-10-15" });
+  r = await act({ action: "payadd", id: "o-2", amount: 1000, on: "2026-12-21" });
+  ok(r.status === 200 && stored("o-2") === "2025-03-10" && r.body.pay.hist.some(h => h.d === "2026-12-21"), "adding a payment stores the directory date; the payment keeps its own", stored("o-2"));
+  dir("111", "2025-04-05");
+  r = await act({ action: "sold", id: "o-1", date: "2026-09-03", recvOn: "2026-09-04", upfront: 70000, paid: 70000, sched: [] });
+  ok(r.status === 200 && r.body.sold.date === "2025-04-05" && stored("o-1") === "2025-04-05" && r.body.pay.hist[0].d === "2026-09-04", "Mark as sold stores the directory date; the payment keeps its own", JSON.stringify(r.body).slice(0, 300));
+  {
+    const adm = await panelSession(env, { app: "sales", sub: "u-admin", email: "admin@example.com", name: "Admin" });
+    kv.set("cfg", JSON.stringify(Object.assign(JSON.parse(kv.get("cfg") || "{}"), { users: { "admin@example.com": { role: "admin" } } })));
+    const q = await worker.fetch(new Request("https://p/api/action", { method: "POST", headers: { "content-type": "application/json", "X-Panel-Session": adm }, body: JSON.stringify({ action: "soldimport", id: "o-1", date: "2026-09-03", total: 70000, pays: [{ d: "2026-09-04", a: 70000 }] }) }), env, { waitUntil() {} });
+    const j = await q.json();
+    ok(q.status === 200 && j.sold.date === "2025-04-05" && stored("o-1") === "2025-04-05" && j.pay.hist[0].d === "2026-09-04", "sheet import stores the directory date; the payment keeps its own", JSON.stringify(j).slice(0, 200));
+  }
+  for (const [arn, since, why] of [["999", "2025-04-05", "not in the directory"], ["111", "", "no onboarding date"], ["111", "2099-01-01", "future onboarding date"]]) {
+    dir(arn, since);
+    r = await act({ action: "payhist", id: "o-1", hist: [{ d: "2026-08-01", a: 70000 }] });
+    ok(r.status === 200 && stored("o-1") === "2026-08-01", why + ": first payment date is stored", stored("o-1"));
+  }
+  kv.delete("srmbase");
+}
+
 // page scripts still compile, and carry the new rules
 const pkv = { async get() { return null; }, async getWithMetadata() { return { value: null, metadata: null }; }, async put() {}, async delete() {} };
 const page = await handle(makeEnv(pkv), "GET", "https://example.azurewebsites.net/", new Headers(), null);
@@ -120,5 +165,20 @@ ok(html.indexOf('id="newNoteFu"') < html.indexOf('<textarea id="newNote"'), "nex
   ok(html.includes('"Revenue this month (received, excl. GST)"'), "Today revenue card reads the Sold list, not the stale MIS");
   const lv = await (await import("node:fs/promises")).readFile(new URL("../src/leadviews.js", import.meta.url), "utf8");
   ok(lv.includes("#tabs,.tabs{flex-wrap:wrap!important") && lv.includes("z-index:auto!important"), "tabs wrap and header buttons stay under pop-ups");
+}
+{
+  // 25 Dec: a sold client found in the Client directory takes its onboarding date as the sale date (made-up data)
+  const h = html.match(/function saleFromPay\(l\)\{[^]*?\}(?=function payParts)/);
+  const f = h && new Function("window", h[0] + ";return saleFromPay")({ CB_SINCE: l => l.arn === "ARN-999999" ? "2025-03-10" : "" });
+  const a = { arn: "ARN-999999", sold: { date: "2025-01-02" }, prec: { hist: [{ d: "2025-01-02", a: 10000 }] } };
+  const b = { arn: "", sold: { date: "2026-12-20" }, prec: { hist: [{ d: "2026-12-05", a: 5000 }] } };
+  if (f) { f(a); f(b); }
+  ok(!!f && a.sold.date === "2025-03-10" && a.sold.date0 === "2025-01-02" && a.sold.dsrc === "dir", "client in the Client directory: sale date = its onboarding date", JSON.stringify(a.sold));
+  ok(!!f && b.sold.date === "2026-12-05", "client not in the directory keeps the first payment date", JSON.stringify(b.sold));
+  ok(html.includes("Client directory (SRM file)"), "Reconcile explains a GHL date that differs from the Client directory");
+}
+{
+  // #61 + #62 together: right after Mark as sold the Sold list applies the same sale date rule as on load
+  ok(html.includes('l.prec=j.pay||null') && html.includes('l.sold=j.sold,saleFromPay(l)'), "Mark as sold applies the Client directory date straight away");
 }
 console.log(pass + " passed, " + fail + " failed"); process.exit(fail ? 1 : 0);
