@@ -148,4 +148,8 @@ ok(html.indexOf('id="newNoteFu"') < html.indexOf('<textarea id="newNote"'), "nex
   ok(!!f && b.sold.date === "2026-12-05", "client not in the directory keeps the first payment date", JSON.stringify(b.sold));
   ok(html.includes("Client directory (SRM file)"), "Reconcile explains a GHL date that differs from the Client directory");
 }
+{
+  // #61 + #62 together: right after Mark as sold the Sold list applies the same sale date rule as on load
+  ok(html.includes('l.prec=j.pay||null') && html.includes('l.sold=j.sold,saleFromPay(l)'), "Mark as sold applies the Client directory date straight away");
+}
 console.log(pass + " passed, " + fail + " failed"); process.exit(fail ? 1 : 0);
