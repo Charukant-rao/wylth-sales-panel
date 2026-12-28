@@ -289,6 +289,29 @@ export async function setContacts(ghl, env, ctx, a) {
   return { ok: true, id: l.id, phones, emails, phone: phones[0] || "", email: emails[0] || "" };
 }
 
+// The old "combine" merge deleted the second lead but kept its contact. Give that contact its own lead again (not linked).
+export async function restoreCombined(ghl, env, ctx, a) {
+  const ml = ctx.byId.get(String(a.main || ""));
+  if (!ml) throw new HttpError(403, "That client is not in your lists.");
+  if (!ctx.canEdit(ml)) throw new HttpError(403, "Only the client's RM, their team lead or the admin can demerge it.");
+  const num = e164(a.phone), name = txt(a.name).slice(0, 120);
+  if (!num) throw new HttpError(400, "The earlier merge note has no phone number, so the contact can't be found. Use + Link ARNs \u2192 Search the whole CRM instead.");
+  const dup = await ghl("GET", "/contacts/search/duplicate", { query: { locationId: env.GHL_LOCATION_ID, number: num } }).catch(() => ({}));
+  let c = dup && dup.contact;
+  if (!c || !c.id) throw new HttpError(404, "No contact with " + num + " in GHL. Use + Link ARNs \u2192 Search the whole CRM instead.");
+  if (c.id === ml.cid) throw new HttpError(409, "That number is now on this client's own contact, so there is nothing separate to bring back. Use + Link ARNs \u2192 Search the whole CRM to find the other person.");
+  c = (await contactOf(ghl, env, c.id)) || c;
+  const opps = ((await ghl("GET", "/opportunities/search", { query: { locationId: env.GHL_LOCATION_ID, contactId: c.id, limit: 20 } }).catch(() => ({}))).opportunities || [])
+    .filter(o => ctx.pipes.has(o.pipelineId) && (o.status === "open" || o.status === "won"));
+  if (opps.length) return { ok: true, exists: { id: opps[0].id, name: nameOfContact(c), rm: ctx.userName(opps[0].assignedTo) } };
+  const an = arnNo(a.arn) || arnOfContact(c), body = { locationId: env.GHL_LOCATION_ID, pipelineId: ml.pl, pipelineStageId: ml.st, name: an ? "ARN-" + an : (name || nameOfContact(c)), status: "open", contactId: c.id, source: "Demerged", ...(ctx.rmOf(ml) ? { assignedTo: ctx.rmOf(ml) } : {}) };
+  const r = await ghl("POST", "/opportunities/", { body }), o = r.opportunity || r;
+  if (!o || !o.id) throw new HttpError(502, "GHL did not create the lead.");
+  await note(ghl, c.id, "Demerged from " + txt(ml.name) + ": this is its own lead again (an earlier merge had combined it).", ctx.me.name);
+  await note(ghl, ml.cid, "Demerged " + (name || nameOfContact(c)) + (an ? " (ARN " + an + ")" : "") + ": it has its own lead again.", ctx.me.name);
+  return { ok: true, added: { id: o.id, cid: c.id, name: nameOfContact(c), arn: body.name, phone: c.phone || "", email: c.email || "", city: c.city || "", rm: ctx.rmOf(ml), own: ctx.rmOf(ml), pl: ml.pl, st: ml.st, gs: "open", status: ml.status || "", remark: "", next: "", cat: new Date().toISOString().slice(0, 10) } };
+}
+
 export async function getContacts(ghl, env, ctx, id) {
   const l = ctx.byId.get(String(id || ""));
   if (!l) throw new HttpError(403, "That lead is not in your lists.");
@@ -317,6 +340,7 @@ export async function linkGroupRoute(env, u, method, headers, bodyBuf, panelFetc
     if (u.pathname === "/api/linkgroup/unlink") return out(200, await unlinkLead(ghl, env, ctx, a));
     if (u.pathname === "/api/linkgroup/makemain") return out(200, await makeMain(ghl, env, ctx, a));
     if (u.pathname === "/api/linkgroup/contacts") return out(200, await setContacts(ghl, env, ctx, a));
+    if (u.pathname === "/api/linkgroup/restore") return out(200, await restoreCombined(ghl, env, ctx, a));
     return out(404, { error: "Not found." });
   } catch (e) {
     if (!e.status) console.error("linkgroup_error", e && e.message);
@@ -407,30 +431,47 @@ function clientMain() {
       if (r.gone) { h += '<div class="lg-m"><div class="lg-who"><span class="sub">A linked lead was deleted in GHL.</span></div><div class="lg-acts">' + (v.canLink ? '<button class="btn small" data-lgun="' + esc(r.id) + '" data-lgof="' + esc(v.main) + '">Remove from the list</button>' : "") + "</div></div>"; continue; }
       if (r.missing) { h += '<div class="lg-m"><div class="lg-who"><span class="sub">A linked lead you cannot see (with another RM, or closed).</span></div></div>'; continue; }
       h += '<div class="lg-m"><div class="lg-who"><strong>' + esc(r.name) + "</strong>" + (r.sold ? '<span class="lg-tag s">Sold</span>' : "") + '<div class="sub">' + esc(r.arnNo ? "ARN " + r.arnNo : r.arn) + " \u00B7 " + esc(r.rmName) + " \u00B7 " + esc(r.stage) + (r.remark ? " \u00B7 last: " + esc(r.remark.slice(0, 120)) : "") + '</div><div class="lg-v">' + vals(r, true) + '</div></div><div class="lg-acts">' +
-        '<button class="btn small" data-lgopen="' + esc(r.id) + '">Open</button>' + (v.canLink && r.canEdit ? '<button class="btn small" data-lgph="' + esc(r.id) + '">Phones &amp; emails</button><button class="btn small" data-lgmain="' + esc(r.id) + '">Make main</button><button class="btn small" data-lgun="' + esc(r.id) + '" data-lgof="' + esc(v.main) + '">Unlink</button>' : "") + "</div></div>";
+        '<button class="btn small" data-lgopen="' + esc(r.id) + '">Open</button>' + (v.canLink && r.canEdit ? '<button class="btn small" data-lgph="' + esc(r.id) + '">Phones &amp; emails</button><button class="btn small" data-lgmain="' + esc(r.id) + '">Make main</button><button class="btn small" data-lgun="' + esc(r.id) + '" data-lgof="' + esc(v.main) + '">Demerge</button>' : "") + "</div></div>";
     }
-    for (const a of v.arnOnly) h += '<div class="lg-m"><div class="lg-who"><strong>ARN ' + esc(a.arn) + "</strong>" + (a.name ? " " + esc(a.name) : "") + '<span class="lg-tag g">MFD list, no lead</span><div class="sub">Linked by ' + esc(a.by || "") + '</div></div><div class="lg-acts">' + (v.canLink ? '<button class="btn small" data-lgunarn="' + esc(a.arn) + '" data-lgof="' + esc(v.main) + '">Unlink</button>' : "") + "</div></div>";
+    for (const a of v.arnOnly) h += '<div class="lg-m"><div class="lg-who"><strong>ARN ' + esc(a.arn) + "</strong>" + (a.name ? " " + esc(a.name) : "") + '<span class="lg-tag g">MFD list, no lead</span><div class="sub">Linked by ' + esc(a.by || "") + '</div></div><div class="lg-acts">' + (v.canLink ? '<button class="btn small" data-lgunarn="' + esc(a.arn) + '" data-lgof="' + esc(v.main) + '">Demerge</button>' : "") + "</div></div>";
     if (notes.length) h += '<div class="lg-notes"><button class="btn small" data-lgnotes="' + esc(v.main) + '">' + (open ? "Hide" : "Show") + " discussions with linked ARNs (" + notes.length + ")</button>" + (open ? notes.slice(0, 80).map(x => '<div class="lg-note"><b>' + esc(x.who) + (x.arn ? " \u00B7 ARN " + esc(x.arn) : "") + "</b><br>" + esc(x.t).replace(/\n/g, "<br>") + '<div class="sub">' + esc(x.by) + (x.at ? " \u00B7 " + fmtAt(x.at) : "") + "</div></div>").join("") : "") + "</div>";
     return h;
   }
   const openNotes = {};
+  // notes like "Merged with duplicate record NAME · ARN-123 (+91..., NAME · ARN-123)." left by the old merge
+  function combinedEarlier(id) {
+    let lp = null; try { lp = typeof S !== "undefined" && S.leadPage === id ? S.lp : null; } catch (e) { /* ignore */ } // eslint-disable-line no-undef
+    const ns = lp && Array.isArray(lp.notes) ? lp.notes : [];
+    return ns.map(n => { const m = String(n.t || "").match(/^Merged with duplicate record (.+?) \(([^,()]*), ([^()]*)\)/); return m ? { name: m[1].replace(/\s*\u00B7\s*ARN-\d+$/, ""), phone: m[2].trim(), arn: arnNo(m[3]) || arnNo(m[1]), at: n.at } : null; }).filter(x => x && ph10(x.phone));
+  }
+  function earlierHtml(id) {
+    const ce = combinedEarlier(id); if (!ce.length) return "";
+    return ce.map(x => '<div class="lg-m"><div class="lg-who"><b>Combined earlier:</b> ' + esc(x.name) + (x.arn ? " (ARN " + esc(x.arn) + ")" : "") + '<div class="sub">The old merge put this person into this lead' + (x.at ? " on " + esc(fmtAt(x.at)) : "") + '. Demerge gives them their own lead again.</div></div><div class="lg-acts"><button class="btn small" data-lgrestore="' + esc(id) + '" data-lgrp="' + esc(x.phone) + '" data-lgrn="' + esc(x.name) + '" data-lgra="' + esc(x.arn) + '">Demerge</button></div></div>').join("");
+  }
+  function menuEntry(id) {
+    const sel = document.querySelector('#leadpage select[data-leadact="' + id + '"], select[data-leadact="' + id + '"]');
+    if (!sel || sel.querySelector('option[value="lgdemerge"]') || !(ST.of[id] || (ST.groups[id] && ST.groups[id].m.length) || combinedEarlier(id).length)) return;
+    const o = document.createElement("option"); o.value = "lgdemerge"; o.textContent = "Demerge\u2026"; sel.append(o);
+  }
   function decorate() {
     const lp = document.getElementById("leadpage"); if (!lp) return;
     const id = curLead(); if (!id) return;
     const main = ST.of[id];
     if (main) { // a linked ARN opened on its own
+      menuEntry(id);
       if (lp.querySelector(".lg-banner")) return;
       const ml = lead(main), b = document.createElement("div"); b.className = "lg-banner";
-      b.innerHTML = "<span>This ARN is linked under <b>" + esc(ml ? ml.name : "another client") + "</b>. Its follow-ups are done there.</span>" + (ml ? '<button class="btn small primary" data-lgopen="' + esc(main) + '">Open the main client</button><button class="btn small" data-lgmain="' + esc(id) + '">Make this the main client</button><button class="btn small" data-lgun="' + esc(id) + '" data-lgof="' + esc(main) + '">Unlink</button>' : "");
+      b.innerHTML = "<span>This ARN is linked under <b>" + esc(ml ? ml.name : "another client") + "</b>. Its follow-ups are done there.</span>" + (ml ? '<button class="btn small primary" data-lgopen="' + esc(main) + '">Open the main client</button><button class="btn small" data-lgmain="' + esc(id) + '">Make this the main client</button><button class="btn small" data-lgun="' + esc(id) + '" data-lgof="' + esc(main) + '">Demerge</button>' : "");
       lp.prepend(b); return;
     }
     let card = lp.querySelector("#lg-card");
     const has = ST.groups[id] && ST.groups[id].m && ST.groups[id].m.length;
     const html0 = '<h3>Linked ARNs<span class="sub" style="font-weight:400">None yet. Link family or partner ARNs to follow them up here as one client.</span><span class="lg-acts"><button class="btn small" data-lgadd="' + esc(id) + '">+ Link ARNs</button><button class="btn small" data-lgph="' + esc(id) + '">Phones &amp; emails</button></span></h3>';
     if (!card) { card = document.createElement("div"); card.id = "lg-card"; card.dataset.id = id; lp.prepend(card); card.innerHTML = has ? '<div class="sub">Loading linked ARNs\u2026</div>' : html0; }
-    if (!has) { if (card.dataset.k !== "0:" + id) { card.dataset.k = "0:" + id; card.innerHTML = html0; } return; }
+    menuEntry(id);
+    if (!has) { const h0 = html0 + earlierHtml(id); if (card.dataset.k !== h0) { card.dataset.k = h0; card.innerHTML = h0; } return; }
     const k = ST.of[id] || id, cached = VIEW[k] && VIEW[k].v;
-    const draw = v => { const c = document.querySelector("#leadpage #lg-card"); if (!c || curLead() !== id) return; const h = cardHtml(v, !!openNotes[v.main]); if (c.dataset.h !== h) { c.dataset.h = h; c.innerHTML = h; } };
+    const draw = v => { const c = document.querySelector("#leadpage #lg-card"); if (!c || curLead() !== id) return; const h = cardHtml(v, !!openNotes[v.main]) + earlierHtml(id); if (c.dataset.h !== h) { c.dataset.h = h; c.innerHTML = h; } };
     if (cached) draw(cached); else getView(id).then(draw).catch(e => { const c = document.querySelector("#leadpage #lg-card"); if (c) c.innerHTML = '<div class="sub">' + esc(e.message) + "</div>"; });
   }
 
@@ -440,7 +481,7 @@ function clientMain() {
     const chosen = new Set(), taken = new Set(Object.keys(ST.of).concat(Object.keys(ST.groups)));
     const same = (ml.name || "").split(/\s+/).filter(w => w.length > 2).slice(-1)[0] || "";
     let rmN = ""; try { rmN = ml.rm && typeof rmName === "function" ? rmName(ml.rm) : ""; } catch (e) { /* ignore */ } // eslint-disable-line no-undef
-    const w = modal("<h2>Link ARNs to " + esc(ml.name) + '</h2><div class="sub">Pick the other ARNs of this client (family members, partners of the same firm). Each keeps its own lead and history; the panel shows them under <b>' + esc(ml.name) + "</b> and you follow them up from here. You can unlink any of them later.</div>" +
+    const w = modal("<h2>Link ARNs to " + esc(ml.name) + '</h2><div class="sub">Pick the other ARNs of this client (family members, partners of the same firm). Each keeps its own lead and history; the panel shows them under <b>' + esc(ml.name) + "</b> and you follow them up from here. You can demerge any of them later.</div>" +
       '<input type="search" class="lg-q" placeholder="Search your leads: name, phone or ARN" style="width:100%;margin-top:10px" value="' + esc(same) + '"><div class="lg-pick"></div>' +
       '<details style="margin-top:10px"><summary class="sub" style="cursor:pointer"><b>Not in your leads?</b> Search the whole CRM (for example an ARN whose lead was deleted by an earlier merge)</summary><div class="lg-row"><input type="search" class="lg-cq" placeholder="Name, mobile or email"><button class="btn small" data-lgcq>Search</button></div><div class="lg-crm"></div></details>' +
       '<label class="f" style="margin-top:10px" for="lgArns">ARNs not in the panel yet (MFD list), comma separated</label><input id="lgArns" type="text" placeholder="e.g. 123456" style="width:100%">' +
@@ -482,7 +523,7 @@ function clientMain() {
   function mergeChooser(id) {
     const l = id ? lead(id) : null;
     const w = modal("<h2>Merge" + (l ? " " + esc(l.name) : "") + '</h2><div class="sub">What are you doing?</div>' +
-      '<button class="btn lg-choice" data-lgch="link"><b>Link ARNs as one client</b>Different people or ARNs (family members, partners of one firm) that you follow up together. Every ARN keeps its own lead and history, you see all of them on one lead, and you can unlink or change the main client later.</button>' +
+      '<button class="btn lg-choice" data-lgch="link"><b>Link ARNs as one client</b>Different people or ARNs (family members, partners of one firm) that you follow up together. Every ARN keeps its own lead and history, you see all of them on one lead, and you can demerge any of them or change the main client later.</button>' +
       '<button class="btn lg-choice" data-lgch="combine"><b>Same person saved twice: combine</b>Two records of the same person. They are combined into one and the other record is deleted. This cannot be undone.</button>' +
       '<div class="actions"><button class="btn" data-lgcancel>Cancel</button></div>');
     w.addEventListener("click", ev => {
@@ -541,12 +582,12 @@ function clientMain() {
   }
   function unlink(id, main) {
     const l = lead(id), m = lead(main);
-    confirmDo("Unlink " + (l ? l.name : "this ARN") + "?", "<b>" + esc(l ? l.name : "It") + "</b> becomes its own lead again, with its own history and follow-ups, and shows in the lists again. Nothing is deleted. Notes are added on both.", "Unlink", async () => {
-      setState(await api("/api/linkgroup/unlink", { main, id })); redraw(); say((l ? l.name : "ARN") + " unlinked from " + (m ? m.name : "the client"));
+    confirmDo("Demerge " + (l ? l.name : "this ARN") + "?", "<b>" + esc(l ? l.name : "It") + "</b> becomes its own lead again, with its own history and follow-ups, and shows in the lists again. Nothing is deleted. Notes are added on both.", "Demerge", async () => {
+      setState(await api("/api/linkgroup/unlink", { main, id })); redraw(); say((l ? l.name : "ARN") + " demerged from " + (m ? m.name : "the client"));
     });
   }
   function unlinkArn(arn, main) {
-    confirmDo("Unlink ARN " + arn + "?", "ARN " + esc(arn) + " shows as a separate MFD again.", "Unlink", async () => { await api("/api/linkgroup/unlink", { main, arn }); VIEW = {}; redraw(); say("ARN " + arn + " unlinked"); });
+    confirmDo("Demerge ARN " + arn + "?", "ARN " + esc(arn) + " shows as a separate MFD again.", "Demerge", async () => { await api("/api/linkgroup/unlink", { main, arn }); VIEW = {}; redraw(); say("ARN " + arn + " demerged"); });
   }
   function makeMain(id) {
     const l = lead(id), old = lead(ST.of[id]);
@@ -556,7 +597,7 @@ function clientMain() {
   }
 
   document.addEventListener("click", e => {
-    const t = e.target.closest && e.target.closest("[data-lgadd],[data-lgph],[data-lgopen],[data-lgmain],[data-lgun],[data-lgunarn],[data-lgnotes],[data-mgopen]");
+    const t = e.target.closest && e.target.closest("[data-lgadd],[data-lgph],[data-lgopen],[data-lgmain],[data-lgun],[data-lgunarn],[data-lgnotes],[data-lgrestore],[data-mgopen]");
     if (!t) return;
     const d = t.dataset;
     if ("mgopen" in d) { e.preventDefault(); e.stopPropagation(); return mergeChooser(null); }
@@ -567,15 +608,31 @@ function clientMain() {
     if (d.lgmain) return makeMain(d.lgmain);
     if (d.lgun) return unlink(d.lgun, d.lgof);
     if (d.lgunarn) return unlinkArn(d.lgunarn, d.lgof);
+    if (d.lgrestore) return restore(d.lgrestore, { phone: d.lgrp, name: d.lgrn, arn: d.lgra });
     if (d.lgnotes) { openNotes[d.lgnotes] = !openNotes[d.lgnotes]; const c = document.querySelector("#leadpage #lg-card"); if (c) c.dataset.h = ""; decorate(); }
   }, true);
-  // the lead's action menu "Merge with another" opens the same chooser
+  // the lead's action menu: "Merge with another" opens the same chooser; "Demerge" demerges
   document.addEventListener("change", e => {
-    const t = e.target; if (!t || !t.dataset || !t.dataset.leadact || t.value !== "merge") return;
-    e.stopPropagation(); const id = t.dataset.leadact; t.value = ""; mergeChooser(id);
+    const t = e.target; if (!t || !t.dataset || !t.dataset.leadact || (t.value !== "merge" && t.value !== "lgdemerge")) return;
+    e.stopPropagation(); const id = t.dataset.leadact, v = t.value; t.value = "";
+    if (v === "merge") return mergeChooser(id);
+    if (ST.of[id]) return unlink(id, ST.of[id]);
+    const ce = combinedEarlier(id);
+    if (ce.length === 1 && !(ST.groups[id] && ST.groups[id].m.length)) return restore(id, ce[0]);
+    const c = document.querySelector("#leadpage #lg-card"); if (c) c.scrollIntoView({ block: "start" });
+    say("Pick the ARN to demerge in the Linked ARNs box at the top of the lead.");
   }, true);
+  function restore(mainId, x) {
+    const m = lead(mainId);
+    confirmDo("Demerge " + x.name + "?", "<b>" + esc(x.name) + "</b>" + (x.arn ? " (ARN " + esc(x.arn) + ")" : "") + " was combined into <b>" + esc(m ? m.name : "this lead") + "</b> by the old merge. Demerge gives them their own lead again (same RM and stage as this lead), with their own contact and notes. Nothing is taken off " + esc(m ? m.name : "this lead") + ".", "Demerge", async () => {
+      const j = await api("/api/linkgroup/restore", { main: mainId, phone: x.phone, name: x.name, arn: x.arn });
+      if (j.exists) { say(x.name + " already has their own lead again (with " + j.exists.rm + "). Opening it."); try { openLead(j.exists.id); } catch (e) { /* not in your lists */ } return; } // eslint-disable-line no-undef
+      if (j.added && !lead(j.added.id)) L().push(j.added);
+      redraw(); say(x.name + " demerged: they have their own lead again");
+    });
+  }
 
-  const start = () => { css(); new MutationObserver(() => { if (busy) return; busy = true; requestAnimationFrame(() => { try { decorate(); } finally { busy = false; } }); }).observe(document.body, { childList: true, subtree: true }); };
+  const start = () => { css(); new MutationObserver(() => { if (busy) return; busy = true; setTimeout(() => { try { decorate(); } finally { busy = false; } }, 30); }).observe(document.body, { childList: true, subtree: true }); };
   document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", start) : start();
 }
 export const CLIENT_JS = "(" + clientMain.toString() + ")();";
