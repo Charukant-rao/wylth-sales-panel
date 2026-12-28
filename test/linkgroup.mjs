@@ -1,7 +1,7 @@
 // Linked ARNs: group store, link / unlink / make main, phones and emails, and the page (lists fold linked leads, lead page card).
 import vm from "node:vm";
 import { emptyStore, addMembers, removeMember, swapMain, mainOf, membersOf, aliasesOf, moveAliases, cleanPhones, cleanEmails, arnNo,
-  linkLeads, unlinkLead, makeMain, setContacts, viewGroup, CLIENT_JS } from "../src/linkgroup.js";
+  linkLeads, unlinkLead, makeMain, setContacts, viewGroup, restoreCombined, CLIENT_JS } from "../src/linkgroup.js";
 import { makeEnv, handle } from "../src/core.js";
 let pass = 0, fail = 0; const ok = (c, m) => { if (c) { pass++; console.log("PASS", m); } else { fail++; console.log("FAIL", m); } };
 const throws = async (f, re, m) => { try { await f(); ok(false, m + " (did not throw)"); } catch (e) { ok(re.test(e.message), m + " (" + e.message + ")"); } };
@@ -42,10 +42,13 @@ function world() {
     calls.push(method + " " + path + (body ? " " + JSON.stringify(body) : ""));
     const m = path.match(/^\/contacts\/([^/]+)(\/notes)?$/);
     if (m && m[2] && method === "POST") { notes.push([m[1], body.body]); return {}; }
-    if (m && m[2]) return { notes: [{ body: "spoke about 3 ARNs\n\u2014 Team Lead One (Sales Panel)", dateAdded: "2026-12-24T10:00:00Z" }] };
+    if (m && m[2]) return { notes: [{ body: "spoke about 3 ARNs\n\u2014 Team Lead One (Sales Panel)", dateAdded: "2026-12-24T10:00:00Z" },
+      ...(m[1] === "cK" ? [{ body: "Merged with duplicate record Ravi Mehta \u00B7 ARN-22222 (+919000000099, Ravi Mehta \u00B7 ARN-22222).", dateAdded: "2026-12-01T10:00:00Z" }] : []),
+      ...(m[1] === "cR" ? [{ body: "Merged with duplicate record Asha Mehta (+919000000002, Asha Mehta). Also +919000000001 (old).", dateAdded: "2026-12-01T10:00:00Z" }] : [])] };
     if (m && method === "GET") return { contact: Object.assign({ locationId: "loc" }, contacts[m[1]]) };
     if (m && method === "PUT") { if (JSON.stringify(body).includes("9000000003")) { const e = new Error("GHL: duplicate phone"); e.status = 400; throw e; } Object.assign(contacts[m[1]], body); return {}; }
     if (path === "/opportunities/search") return { opportunities: String(query && query.contactId) === "cK" ? [{ id: "asha", pipelineId: "p1", status: "open" }] : [] };
+    if (path === "/contacts/search/duplicate") { const n = String(query && query.number); return { contact: n === "+919000000099" ? { id: "cX" } : n === "+919000000002" ? { id: "cK" } : n === "+919000000001" ? { id: "cR" } : null }; }
     if (path === "/opportunities/" && method === "POST") return { opportunity: { id: "newopp" } };
     if (path === "/opportunities/newopp" && method === "GET") return { opportunity: { id: "newopp", contactId: "cX", pipelineId: "p1", name: "ARN-22222", assignedTo: "deb", pipelineStageId: "s1", status: "open" } };
     if (path === "/opportunities/gone1" && method === "GET") { const e = new Error("GHL: Opportunity not found"); e.ghl = 404; throw e; }
@@ -103,6 +106,23 @@ v = await viewGroup(w.ghl, w.env, w.ctxFor("deb"), "ravi");
 ok(v.members[1].gone === true, "a linked lead deleted in GHL is flagged so it can be removed from the list");
 r = await unlinkLead(w.ghl, w.env, w.ctxFor("deb"), { main: "ravi", id: "gone1" });
 ok(!r.of.gone1, "and removed");
+
+// demerge an earlier "combine" merge: the second person's contact gets its own lead again (not linked)
+w = world();
+r = await restoreCombined(w.ghl, w.env, w.ctxFor("deb"), { main: "asha", phone: "+919000000099", name: "Ravi Mehta", arn: "22222" });
+const mk2 = w.calls.find(c => c.startsWith("POST /opportunities/ "));
+ok(r.added && r.added.id === "newopp" && mk2.includes('"contactId":"cX"') && mk2.includes('"name":"ARN-22222"') && mk2.includes('"source":"Demerged"'), "demerge of an old merge: the other person gets their own lead again");
+ok(!JSON.parse((await w.env.PANEL_KV.get("lgrp:v1")) || '{"of":{}}').of.newopp, "and it is NOT linked: a real demerge");
+ok(w.notes.some(n => n[0] === "cX" && /Demerged from Asha Mehta/.test(n[1])) && w.notes.some(n => n[0] === "cK" && /Demerged Ravi Mehta \(ARN 22222\)/.test(n[1])), "notes on both");
+r = await restoreCombined(w.ghl, w.env, w.ctxFor("deb"), { main: "ravi", phone: "+919000000002", name: "Asha Mehta" });
+ok(r.exists && r.exists.id === "asha", "if the person already has a lead again, it opens that one instead of making a copy");
+let e1 = ""; try { await restoreCombined(w.ghl, w.env, w.ctxFor("deb"), { main: "ravi", phone: "+919000000001" }); } catch (e) { e1 = e.message; }
+ok(/own contact/.test(e1), "a number now on the client's own contact: clear message");
+e1 = ""; try { await restoreCombined(w.ghl, w.env, w.ctxFor("rm2"), { main: "asha", phone: "+919000000099" }); } catch (e) { e1 = e.message; }
+ok(/not in your lists|Only/.test(e1), "someone without rights on the client cannot demerge");
+e1 = ""; try { await restoreCombined(w.ghl, w.env, w.ctxFor("deb"), { main: "asha", phone: "+919000000003", name: "Someone else" }); } catch (e) { e1 = e.message; }
+ok(/not in this client's earlier merge note/.test(e1) && !w.calls.some(c => c.includes("9000000003") && c.startsWith("GET /contacts/search/duplicate")), "a number that is not in the client's merge note cannot be demerged (no lead for any CRM contact)");
+ok(/Demerge\\u2026|Demerge\u2026/.test(CLIENT_JS) && CLIENT_JS.includes("Combined earlier:") && !CLIENT_JS.includes('">Unlink</button>'), "page: Demerge in the lead menu, \"Combined earlier\" line, no \"Unlink\" label left");
 
 w = world();
 r = await setContacts(w.ghl, w.env, w.ctxFor("deb"), { id: "ravi", phones: ["9000000011", "9000000001", "9000000021"], emails: ["ravi@x.in", "ravi.m@y.com"] });
