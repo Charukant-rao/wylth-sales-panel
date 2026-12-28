@@ -42,7 +42,9 @@ function world() {
     calls.push(method + " " + path + (body ? " " + JSON.stringify(body) : ""));
     const m = path.match(/^\/contacts\/([^/]+)(\/notes)?$/);
     if (m && m[2] && method === "POST") { notes.push([m[1], body.body]); return {}; }
-    if (m && m[2]) return { notes: [{ body: "spoke about 3 ARNs\n\u2014 Team Lead One (Sales Panel)", dateAdded: "2026-12-24T10:00:00Z" }] };
+    if (m && m[2]) return { notes: [{ body: "spoke about 3 ARNs\n\u2014 Team Lead One (Sales Panel)", dateAdded: "2026-12-24T10:00:00Z" },
+      ...(m[1] === "cK" ? [{ body: "Merged with duplicate record Ravi Mehta \u00B7 ARN-22222 (+919000000099, Ravi Mehta \u00B7 ARN-22222).", dateAdded: "2026-12-01T10:00:00Z" }] : []),
+      ...(m[1] === "cR" ? [{ body: "Merged with duplicate record Asha Mehta (+919000000002, Asha Mehta). Also +919000000001 (old).", dateAdded: "2026-12-01T10:00:00Z" }] : [])] };
     if (m && method === "GET") return { contact: Object.assign({ locationId: "loc" }, contacts[m[1]]) };
     if (m && method === "PUT") { if (JSON.stringify(body).includes("9000000003")) { const e = new Error("GHL: duplicate phone"); e.status = 400; throw e; } Object.assign(contacts[m[1]], body); return {}; }
     if (path === "/opportunities/search") return { opportunities: String(query && query.contactId) === "cK" ? [{ id: "asha", pipelineId: "p1", status: "open" }] : [] };
@@ -118,6 +120,8 @@ let e1 = ""; try { await restoreCombined(w.ghl, w.env, w.ctxFor("deb"), { main: 
 ok(/own contact/.test(e1), "a number now on the client's own contact: clear message");
 e1 = ""; try { await restoreCombined(w.ghl, w.env, w.ctxFor("rm2"), { main: "asha", phone: "+919000000099" }); } catch (e) { e1 = e.message; }
 ok(/not in your lists|Only/.test(e1), "someone without rights on the client cannot demerge");
+e1 = ""; try { await restoreCombined(w.ghl, w.env, w.ctxFor("deb"), { main: "asha", phone: "+919000000003", name: "Someone else" }); } catch (e) { e1 = e.message; }
+ok(/not in this client's earlier merge note/.test(e1) && !w.calls.some(c => c.includes("9000000003") && c.startsWith("GET /contacts/search/duplicate")), "a number that is not in the client's merge note cannot be demerged (no lead for any CRM contact)");
 ok(/Demerge\\u2026|Demerge\u2026/.test(CLIENT_JS) && CLIENT_JS.includes("Combined earlier:") && !CLIENT_JS.includes('">Unlink</button>'), "page: Demerge in the lead menu, \"Combined earlier\" line, no \"Unlink\" label left");
 
 w = world();

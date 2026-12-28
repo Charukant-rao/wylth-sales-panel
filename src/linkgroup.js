@@ -296,6 +296,10 @@ export async function restoreCombined(ghl, env, ctx, a) {
   if (!ctx.canEdit(ml)) throw new HttpError(403, "Only the client's RM, their team lead or the admin can demerge it.");
   const num = e164(a.phone), name = txt(a.name).slice(0, 120);
   if (!num) throw new HttpError(400, "The earlier merge note has no phone number, so the contact can't be found. Use + Link ARNs \u2192 Search the whole CRM instead.");
+  // only a number that the old merge note on this client names can be demerged (not any contact in the CRM)
+  const d10 = num.replace(/\D/g, "").slice(-10);
+  const merged = (await notesOf(ghl, ml.cid, new Map())).some(n => /^Merged with duplicate record /.test(n.t) && n.t.replace(/\D/g, "").includes(d10));
+  if (!merged) throw new HttpError(403, "That number is not in this client's earlier merge note, so it can't be demerged here. Use + Link ARNs \u2192 Search the whole CRM instead.");
   const dup = await ghl("GET", "/contacts/search/duplicate", { query: { locationId: env.GHL_LOCATION_ID, number: num } }).catch(() => ({}));
   let c = dup && dup.contact;
   if (!c || !c.id) throw new HttpError(404, "No contact with " + num + " in GHL. Use + Link ARNs \u2192 Search the whole CRM instead.");
