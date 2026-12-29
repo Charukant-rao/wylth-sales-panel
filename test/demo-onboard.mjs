@@ -133,6 +133,8 @@ ok(g.status === 400 && /Date of birth/.test((await g.json()).error), "an individ
     ok(gg.status === 200 && o1.flow === 2 && o1.teams.ops && o1.teams.ops.wait && !sj.some(s => /\| Operations/.test(s)) && sj.some(s => /^NEW ONBOARDING DETAILS-ARN-123456 \(updated\)$/.test(s)), "an update to an older form goes to customer success (and app / website) only; operations waits for customer success", sj.join(" | ").slice(0, 300));
     kv.delete("onb:opp1abcdefgh"); kv.delete("ot:opp1abcdefgh"); kv.delete("ot:index"); }
   const html2 = await (await worker.fetch(new Request(url), env, { waitUntil() {} })).text();
+  { kv.set("paylink", JSON.stringify({ url: "https://www.wylth.com/payment" })); const hp = await (await worker.fetch(new Request(url), env, { waitUntil() {} })).text(); kv.delete("paylink");
+    ok(/Make the payment/.test(hp) && hp.includes('href="https://www.wylth.com/payment"') && !/Make the payment/.test(html2), "the onboarding form shows a Make the payment button above the payment details once the link is set"); }
   ok(/Open KFintech DSS to verify/.test(html2) && /dss\.kfintech\.com/.test(html2) && /Request-Mailback/.test(html2), "the form links to KFintech DSS and CAMS mailback so the client can verify"); }
 for (const [patch, re, msg] of [
   [{ doi: "0083-05-01" }, /4-digit year/, "a 2-digit year (83 instead of 1983) is refused"],
