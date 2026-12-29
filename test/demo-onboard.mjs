@@ -359,6 +359,18 @@ const perArn = n => ({ ["arnCode_" + n]: String(700000 + n), ["platYN_" + n]: "N
   const n0 = sent.length, rq = await act(tokA, { action: "onbsend", id: "opp1abcdefgh" }), mm = sent.slice(n0).find(x => x.type === "Email");
   ok(rq.status === 200 && mm && /Open the onboarding form/.test(mm.html) && mm.html.includes('href="https://www.wylth.com/home/pay"') && /even before you fill in the form/.test(mm.html) && !mm.html.includes("WYLPAY"), "the onboarding form email also has a Make the payment button, so the client can pay without filling the form", JSON.stringify(rq.body).slice(0, 120));
   kv.delete("paylink"); }
+{ // Service RM allocation follows the SRM Master File: Approved partners per Pri SRM vs the shares (SRM-PERM Pivot, column D)
+  const real = { Priyanka: 187, Pooja: 184, Dipa: 182, Koyal: 180, Deepali: 179, Siddhant: 114, Sujit: 109 }, pe = { Riya: 136, Ankita: 133, Sushila: 118 }, rows = [];
+  for (const [k, n] of Object.entries(real)) for (let i = 0; i < n; i++) rows.push({ arn: k + i, priSrm: k, peRm: "", status: "Approved" });
+  let i = 0; for (const [k, n] of Object.entries(pe)) for (let j = 0; j < n; j++) rows[i++].peRm = k;
+  rows.push({ arn: "x1", priSrm: "Deepali", status: "Inactive" });
+  kv.set("srmbase", JSON.stringify({ at: new Date(Date.now() - 864e5).toISOString(), rows })); kv.delete("ot:srmlog"); kv.delete("ot:srmcfg");
+  const base = JSON.parse(kv.get("ot:opp1abcdefgh")), picks = [];
+  for (let n = 0; n < 12; n++) { const id = "oppsrmbase" + String(n).padStart(2, "0"), c = JSON.parse(JSON.stringify(base)); c.id = id; c.flow = 3; delete c.srm; c.welcome = {}; c.teams = { desk: { s: "Desk created - partner registered" }, cs: { s: "Not started", on: c.at }, srm: { s: "Waiting", wait: true }, asup: { s: "Waiting", wait: true }, ops: { s: "Waiting", wait: true } }; kv.set("ot:" + id, JSON.stringify(c));
+    await act(tokA, { action: "otupd", id, team: "cs", s: "Second verification done - credentials confirmed" }); const m = JSON.parse(kv.get("ot:" + id)).srm; picks.push(m && m.p.k + "/" + (m.e && m.e.k)); }
+  ok(picks.every(p => /^(Sujit|Siddhant)\//.test(p)) && /^Sujit\//.test(picks[0]) && picks.filter(p => /^Sujit/.test(p)).length > picks.filter(p => /^Siddhant/.test(p)).length, "with today's SRM Master File counts, new clients go to the SRMs furthest below their share (Sujit first, then Siddhant)", picks.join(" "));
+  ok(/\/Sushila$/.test(picks[0]) && picks.slice(0, 12).filter(p => /Sushila$/.test(p)).length >= 10, "the engagement RM with the fewest Approved partners (Sushila) gets the new ones", picks.join(" "));
+  kv.delete("srmbase"); }
 { // ETA: no reminder before it; one when it passes; then not again the same day
   const o = JSON.parse(kv.get("ot:opp1abcdefgh"));
   for (const k of Object.keys(o.teams)) if (k !== "app") { o.teams[k] = { s: "Waiting", wait: true }; }
