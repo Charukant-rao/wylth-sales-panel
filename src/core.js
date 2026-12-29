@@ -16,6 +16,8 @@ import { contactFixRoute } from "./contactfix.js";
 import { linkGroupRoute } from "./linkgroup.js";
 import { freshLeadsRoute } from "./freshleads.js";
 import { leadStatusRoute } from "./leadstatus.js";
+import { mapGuardRoute, guardAction } from "./mapguard.js";
+import { loadPanel } from "./leadviews.js";
 import { callPerfRoute } from "./callperf.js";
 import { payLinkRoute } from "./paylink.js";
 
@@ -71,6 +73,18 @@ async function scorecardFeed(env, u, headers, bodyBuf) {
 }
 
 const ZIP = /json|text|javascript|svg/;
+// leads for the mapping guard: the panel's own snapshot as the signed-in user, kept 2 minutes
+let mapCache = { t: 0, tok: "", v: null };
+async function mapCtx(env, u, headers, rmId) {
+  const tok = (headers.get ? headers.get("x-panel-session") : headers["x-panel-session"]) || "";
+  if (!mapCache.v || mapCache.tok !== tok || Date.now() - mapCache.t > 120000) {
+    const panelFetch = (path, opts) => worker.fetch(new Request(u.origin + path, opts), env, { waitUntil() {}, passThroughOnException() {} });
+    const p = await loadPanel(panelFetch, tok, true);
+    mapCache = { t: Date.now(), tok, v: { users: p.first.users || [], leads: (p.leads || []).map(l => ({ id: l.id, cid: l.cid, rm: l.rm || "", arn: l.arn || "", name: l.name || "" })) } };
+  }
+  return { rmName: ((mapCache.v.users.find(x => x.id === rmId)) || {}).name || "", leads: mapCache.v.leads };
+}
+
 export async function handle(env, method, url, headers, bodyBuf) {
   const u = new URL(url);
   const asset = mobileRoute(method, u.pathname); if (asset) return asset;
@@ -103,6 +117,7 @@ export async function handle(env, method, url, headers, bodyBuf) {
     const panelFetch = (path, opts) => worker.fetch(new Request(u.origin + path, opts), env, { waitUntil() {}, passThroughOnException() {} });
     return zip(headers, await contactFixRoute(env, u, method, headers, bodyBuf, panelFetch));
   }
+  { const mg = mapGuardRoute(u, method); if (mg) return zip(headers, mg); } // city / bulk mapping skips free clients worked in the last 2 months
   { const ls = leadStatusRoute(u, method); if (ls) return zip(headers, ls); } // one Lead status = panel status + GHL stage, kept in step
   { const fl = freshLeadsRoute(u, method); if (fl) return zip(headers, fl); } // new leads show up without a reload; "Assigned to you, not worked yet"
   if (u.pathname === "/linkgroup.js" || u.pathname.startsWith("/api/linkgroup/")) { // Linked ARNs (one client, several ARNs), unlink / make main, phones and emails
@@ -117,14 +132,29 @@ export async function handle(env, method, url, headers, bodyBuf) {
     const panelFetch = (path, opts) => worker.fetch(new Request(u.origin + path, opts), env, { waitUntil() {}, passThroughOnException() {} });
     return zip(headers, await payLinkRoute(env, u, method, headers, bodyBuf, panelFetch));
   }
+  // city / bulk mapping: leave out free clients worked in the last 2 months, or marked Not interested by the same RM
+  let skipped = null;
+  if (method === "POST" && u.pathname === "/api/action" && bodyBuf && bodyBuf.length && /"action"\s*:\s*"(assignmany|citybatch)"/.test(bodyBuf.toString("utf8"))) {
+    try {
+      const a = JSON.parse(bodyBuf.toString("utf8")), rmId = String(a.rm || a.to || "");
+      const g = await guardAction(env, a, await mapCtx(env, u, headers, rmId));
+      if (g) {
+        skipped = g.skipped;
+        if ((g.body.ids && !g.body.ids.length) || (g.body.arns && !g.body.arns.length)) return zip(headers, { status: 200, headers: { "content-type": "application/json" }, body: Buffer.from(JSON.stringify({ ok: true, done: [], held: [], failed: [], skipped })) });
+        bodyBuf = Buffer.from(JSON.stringify(g.body));
+      }
+    } catch (e) { console.error("mapguard", e && e.message); }
+  }
   const init = { method, headers };
   if (!["GET", "HEAD"].includes(method) && bodyBuf && bodyBuf.length) init.body = bodyBuf;
+  if (skipped) { const h = new Headers(headers); h.delete("content-length"); init.headers = h; }
   const r = await worker.fetch(new Request(url, init), env, { waitUntil() {}, passThroughOnException() {} });
   let body = Buffer.from(await r.arrayBuffer());
+  if (skipped && r.ok) { try { const j = JSON.parse(body.toString("utf8")); j.skipped = skipped; body = Buffer.from(JSON.stringify(j)); } catch { /* not JSON */ } }
   const out = {}; r.headers.forEach((v, k) => { out[k] = v; });
   // the Sales Panel page also gets the phone app tags, and loads the Lead conversion and New assigned scripts (before the panel's own scripts)
   if (method === "GET" && u.pathname === "/" && r.status === 200 && /text\/html/.test(out["content-type"] || "")) {
-    body = Buffer.from(body.toString("utf8").replace(/^(\s*<!doctype[^>]*>)?/i, m => m + MOBILE_HEAD + '<script src="/conversion.js"></script><script src="/leadviews.js"></script><script src="/clientbase.js"></script><script src="/contactfix.js"></script><script src="/linkgroup.js"></script><script src="/freshleads.js"></script><script src="/leadstatus.js"></script><script src="/callperf.js"></script><script src="/paylink.js"></script>'));
+    body = Buffer.from(body.toString("utf8").replace(/^(\s*<!doctype[^>]*>)?/i, m => m + MOBILE_HEAD + '<script src="/conversion.js"></script><script src="/leadviews.js"></script><script src="/clientbase.js"></script><script src="/contactfix.js"></script><script src="/linkgroup.js"></script><script src="/freshleads.js"></script><script src="/leadstatus.js"></script><script src="/mapguard.js"></script><script src="/callperf.js"></script><script src="/paylink.js"></script>'));
     delete out["content-length"];
   }
   return zip(headers, { status: r.status, headers: out, body });
