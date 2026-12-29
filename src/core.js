@@ -17,6 +17,7 @@ import { linkGroupRoute } from "./linkgroup.js";
 import { freshLeadsRoute } from "./freshleads.js";
 import { leadStatusRoute } from "./leadstatus.js";
 import { callPerfRoute } from "./callperf.js";
+import { payLinkRoute } from "./paylink.js";
 
 export function blobStore(container) {
   const name = k => encodeURIComponent(k);
@@ -112,6 +113,10 @@ export async function handle(env, method, url, headers, bodyBuf) {
     const panelFetch = (path, opts) => worker.fetch(new Request(u.origin + path, opts), env, { waitUntil() {}, passThroughOnException() {} });
     return zip(headers, await callPerfRoute(env, u, method, headers, bodyBuf, panelFetch));
   }
+  if (u.pathname === "/paylink.js" || u.pathname === "/api/paylink" || u.pathname.startsWith("/api/paylink/")) { // payment link: set once, copy / email from the lead page
+    const panelFetch = (path, opts) => worker.fetch(new Request(u.origin + path, opts), env, { waitUntil() {}, passThroughOnException() {} });
+    return zip(headers, await payLinkRoute(env, u, method, headers, bodyBuf, panelFetch));
+  }
   const init = { method, headers };
   if (!["GET", "HEAD"].includes(method) && bodyBuf && bodyBuf.length) init.body = bodyBuf;
   const r = await worker.fetch(new Request(url, init), env, { waitUntil() {}, passThroughOnException() {} });
@@ -119,7 +124,7 @@ export async function handle(env, method, url, headers, bodyBuf) {
   const out = {}; r.headers.forEach((v, k) => { out[k] = v; });
   // the Sales Panel page also gets the phone app tags, and loads the Lead conversion and New assigned scripts (before the panel's own scripts)
   if (method === "GET" && u.pathname === "/" && r.status === 200 && /text\/html/.test(out["content-type"] || "")) {
-    body = Buffer.from(body.toString("utf8").replace(/^(\s*<!doctype[^>]*>)?/i, m => m + MOBILE_HEAD + '<script src="/conversion.js"></script><script src="/leadviews.js"></script><script src="/clientbase.js"></script><script src="/contactfix.js"></script><script src="/linkgroup.js"></script><script src="/freshleads.js"></script><script src="/leadstatus.js"></script><script src="/callperf.js"></script>'));
+    body = Buffer.from(body.toString("utf8").replace(/^(\s*<!doctype[^>]*>)?/i, m => m + MOBILE_HEAD + '<script src="/conversion.js"></script><script src="/leadviews.js"></script><script src="/clientbase.js"></script><script src="/contactfix.js"></script><script src="/linkgroup.js"></script><script src="/freshleads.js"></script><script src="/leadstatus.js"></script><script src="/callperf.js"></script><script src="/paylink.js"></script>'));
     delete out["content-length"];
   }
   return zip(headers, { status: r.status, headers: out, body });

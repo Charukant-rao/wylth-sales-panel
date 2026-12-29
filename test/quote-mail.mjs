@@ -41,7 +41,14 @@ ok(em && (em.emailCc || []).includes("rm1@wylth.com") && (em.emailCc || []).incl
 ok(em && (em.emailCc || []).includes("ops@wylth.com"), "whoever sent it on the RM's behalf is in CC too");
 ok(em && em.attachments && em.attachments[0] === url, "the proforma PDF is attached");
 ok(em && /Your quotation/.test(em.html) && /Total payable \(incl\. GST\)/.test(em.html) && /<table/.test(em.html) && /100% yours/.test(em.html) && /onboard\//.test(em.html) && /WYL\/PI\//.test(em.html) && /Thanks &amp; Regards/.test(em.html), "the email is the full proposal: quotation table, revenue model, next steps with the onboarding form, RM signature");
+ok(em && !/Make the payment/.test(em.html), "with no payment link set, the email has no payment button");
 if (process.env.HTML_OUT) (await import("node:fs")).writeFileSync(process.env.HTML_OUT, em.html);
+{ kv.set("paylink", JSON.stringify({ url: "https://www.wylth.com/payment" })); const n1 = sent.length;
+  await act({ action: "qsend", id: opp.id, rev, channel: "email", url, text: "Hello", subject: "Proforma invoice from Wylth" });
+  const pm = sent.slice(n1).find(x => x.type === "Email"), h = pm ? pm.html : "", i1 = h.indexOf("Fill in your onboarding form"), i2 = h.indexOf("Make the payment");
+  ok(pm && h.includes('href="https://www.wylth.com/payment"') && i1 > 0 && i2 > i1, "with the payment link set, the quotation email has a Make the payment button right after the onboarding form button", String([i1, i2]));
+  if (process.env.HTML_OUT2) (await import("node:fs")).writeFileSync(process.env.HTML_OUT2, h);
+  kv.delete("paylink"); }
 // Once Microsoft approval is in: sent from the RM's own Outlook with the PDF attached
 env = mkEnv({ MS_TENANT_ID: "tid", MS_CLIENT_ID: "cid", MS_CLIENT_SECRET: "sec", MS_AUTHORITY: "https://login.test", GRAPH_BASE: "https://graph.test/v1.0" }); graphOk = true; const n0 = sent.length;
 r = await act({ action: "qsend", id: opp.id, rev, channel: "email", url, text: "Hello again", subject: "Proforma invoice from Wylth" });
