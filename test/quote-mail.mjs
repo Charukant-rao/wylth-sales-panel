@@ -45,8 +45,8 @@ ok(em && !/Make the payment/.test(em.html), "with no payment link set, the email
 if (process.env.HTML_OUT) (await import("node:fs")).writeFileSync(process.env.HTML_OUT, em.html);
 { kv.set("paylink", JSON.stringify({ url: "https://www.wylth.com/payment" })); const n1 = sent.length;
   await act({ action: "qsend", id: opp.id, rev, channel: "email", url, text: "Hello", subject: "Proforma invoice from Wylth" });
-  const pm = sent.slice(n1).find(x => x.type === "Email"), h = pm ? pm.html : "", i1 = h.indexOf("Fill in your onboarding form"), i2 = h.indexOf("Make the payment");
-  ok(pm && h.includes('href="https://www.wylth.com/payment"') && i1 > 0 && i2 > i1, "with the payment link set, the quotation email has a Make the payment button right after the onboarding form button", String([i1, i2]));
+  const pm = sent.slice(n1).find(x => x.type === "Email"), h = pm ? pm.html : "", iT = h.indexOf("Total payable"), iP = h.indexOf("1. Make the payment first"), iF = h.indexOf("2. Fill in the onboarding form"), iW = h.indexOf("What you get");
+  ok(pm && h.includes('href="https://www.wylth.com/payment"') && iT > 0 && iP > iT && iF > iP && iW > iF && /\/onboard\//.test(h.slice(h.lastIndexOf("<a", iF), iF)), "with the payment link set, the two options (pay first / fill the form) sit right below the quotation amount", String([iT, iP, iF, iW]));
   if (process.env.HTML_OUT2) (await import("node:fs")).writeFileSync(process.env.HTML_OUT2, h);
   kv.delete("paylink"); }
 // Once Microsoft approval is in: sent from the RM's own Outlook with the PDF attached
