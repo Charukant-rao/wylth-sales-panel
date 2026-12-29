@@ -102,7 +102,7 @@ ok(/U00000MH2020PTC000000/.test(html) && /Private Limited Company","entityName/.
 r = await act(tokR, { action: "onblink", id: "opp1abcdefgh" });
 ok(r.body.draft && r.body.draft.at && !r.body.sub, "the RM sees that the client has started the form", JSON.stringify(r.body.draft));
 const LOGO_URL = (await (await post({ upload: 1, name: "logo.png", type: "image/png", data: "data:image/png;base64," + Buffer.from("PNGDATA").toString("base64") })).json()).url;
-const full = { kind: "arn", nEnt: "1", clientType: "New client", paidFor: "Platform, App", amount: "50000", payType: "Part payment", balance: "10000", discount: "999", partnerType: "Distributor", partnerCat: "Private Limited Company", entityName: "Sample Advisors Pvt Ltd", arnName: "Sample Advisors", pan: "abcce1234f", doi: "2020-04-01", regNo: "U00000MH2020PTC000000", authName: "Sample Director", authDesig: "Director", authPan: "ABCDE1234G", nationality: "Indian", mobile: "9800000001", email: "partner@client.test", address: "1 Test Road, Pune 411001", arnCode: "ARN-123456", arnValidity: "2028-08-22", sif: "No", pms: "Yes", aprn: "APRN00001", aprnValidity: "2027-01-01", aif: "No", platYN: "Yes", plats: "BSE, NSE", platDefault: "NSE", bseMember: "1234", bseUser: "bseuser", bsePass: "bse-secret", nseUser: "nseapi", nseMember: "1032333", nseKeyMember: "km-secret", nseSecret: "nse-secret", fnHas: "Yes", kfinPass: "kfin-secret", kfinOk: "Verified: I logged in to KFintech DSS with this user name and password", camsOk: "Verified: my CAMS mailback request with this email went through", fnQ1: "Pune", invName: "Sample Advisors Pvt Ltd", invAddress: "1 Test Road, Pune 411001", invPan: "ABCCE1234F", euinName: "Sample Director", euinCode: "e123456", portalUrl: "samplewealth", kfinUser: "kuser", camsEmail: "cams@client.test", fnUser: "fnuser", fnPass: "fn-secret", fnQ2: "Nokia", fnQ3: "Hero", fnQ4: "Blue", fnQ5: "Titan", fnQ6: "SBI", fnQ7: "Tom", fnQ8: "May", authMobile: "9800000002", authEmail: "director@client.test", partners: "Sample Director", appColours: "Teal", appContact: "Sample 9800000003", webColours: "Teal", webAbout: "About us text", webContact: "1 Test Road, Pune 411001", prodApp: "Yes", prodWeb: "Yes", appName: "Sample Wealth", appPlay: "No", appApple: "No", webHasDomain: "Yes", webDomain: "samplewealth.test", webBizName: "Sample Wealth", webPages: "Home, About us", webCurrent: "www.oldsite.test", webServices: "Mutual funds", logo: LOGO_URL, evil: "x" };
+const full = { kind: "arn", nEnt: "1", clientType: "New client", paidFor: "Platform, App", amount: "50000", payType: "Part payment", balance: "10000", discount: "999", partnerType: "Distributor", partnerCat: "Private Limited Company", entityName: "Sample Advisors Pvt Ltd", arnName: "Sample Advisors", pan: "abcce1234f", doi: "2020-04-01", regNo: "U00000MH2020PTC000000", authName: "Sample Director", authDesig: "Director", authPan: "ABCDE1234G", nationality: "Indian", mobile: "9800000001", email: "partner@client.test", address: "1 Test Road, Pune 411001", arnCode: "ARN-123456", arnValidity: "2028-08-22", sif: "No", pms: "Yes", aprn: "APRN00001", aprnValidity: "2027-01-01", aif: "No", platYN: "Yes", plats: "BSE, NSE", platDefault: "NSE", bseVer: "BSE StAR MF 2.0", bseMember: "1234", bseUser: "bseuser", bsePass: "bse-secret", nseUser: "nseapi", nseMember: "1032333", nseKeyMember: "km-secret", nseSecret: "nse-secret", fnHas: "Yes", kfinPass: "kfin-secret", kfinOk: "Verified: I logged in to KFintech DSS with this user name and password", camsOk: "Verified: my CAMS mailback request with this email went through", fnQ1: "Pune", invName: "Sample Advisors Pvt Ltd", invAddress: "1 Test Road, Pune 411001", invPan: "ABCCE1234F", euinName: "Sample Director", euinCode: "e123456", portalUrl: "samplewealth", kfinUser: "kuser", camsEmail: "cams@client.test", fnUser: "fnuser", fnPass: "fn-secret", fnQ2: "Nokia", fnQ3: "Hero", fnQ4: "Blue", fnQ5: "Titan", fnQ6: "SBI", fnQ7: "Tom", fnQ8: "May", authMobile: "9800000002", authEmail: "director@client.test", partners: "Sample Director", appColours: "Teal", appContact: "Sample 9800000003", webColours: "Teal", webAbout: "About us text", webContact: "1 Test Road, Pune 411001", prodApp: "Yes", prodWeb: "Yes", appName: "Sample Wealth", appPlay: "No", appApple: "No", webHasDomain: "Yes", webDomain: "samplewealth.test", webBizName: "Sample Wealth", webPages: "Home, About us", webCurrent: "www.oldsite.test", webServices: "Mutual funds", logo: LOGO_URL, evil: "x" };
 g = await post({ data: Object.assign({}, full, { regNo: "", bsePass: "" }) });
 ok(g.status === 400 && /Registration number/.test((await g.json()).error) , "fields that depend on the category or platform are required when they apply (CIN for a company, BSE password)", g.status + "");
 g = await post({ data: Object.assign({}, full, { partnerCat: "Individual", dob: "", regNo: "", authName: "" }) });
@@ -228,14 +228,14 @@ ok(!/bse-secret/.test(html) && /Leave blank to keep it/.test(html), "opening the
   // Customer success marks the desk created -> service RMs assigned and emailed
   let pg = await (await go(csLink)).text();
   ok(/Investor portal link/.test(pg) && /value="Arn123456"/.test(pg), "customer success's page asks for the investor portal link and pre-fills the partner user ID");
-  pg = await (await go(csLink, "by=Ashutosh&s=Desk+created+-+onboarding+done&note=Desk+ready")).text();
+  pg = await (await go(csLink, "by=Ashutosh&s=RTA+forwarding+done+-+onboarding+completed&note=Desk+ready")).text();
   ot2 = JSON.parse(kv.get("ot:opp1abcdefgh"));
-  ok(/investor portal link/i.test(pg) && /class="err"/.test(pg) && ot2.teams.cs.s !== "Desk created - onboarding done" && ot2.teams.srm.wait, "the desk can't be marked created without the investor portal link");
+  ok(/investor portal link/i.test(pg) && /class="err"/.test(pg) && ot2.teams.cs.s !== "RTA forwarding done - onboarding completed" && ot2.teams.srm.wait, "the desk can't be marked created without the investor portal link");
   const n2 = sent.length;
-  pg = await (await go(csLink, "by=Ashutosh&s=Desk+created+-+onboarding+done&note=Desk+ready&ipl=samplepartner.wylth.com&puid=Arn123456")).text();
+  pg = await (await go(csLink, "by=Ashutosh&s=RTA+forwarding+done+-+onboarding+completed&note=Desk+ready&ipl=samplepartner.wylth.com&puid=Arn123456")).text();
   ot2 = JSON.parse(kv.get("ot:opp1abcdefgh"));
   const srmMail = sent.slice(n2).find(x => /\| Service RM$/.test(x.subject || ""));
-  ok(ot2.teams.cs.s === "Desk created - onboarding done" && !ot2.teams.srm.wait && ot2.srm && ot2.srm.p.k === "Deepali" && ot2.srm.s.k === "Dipa" && ot2.srm.e.k === "Ankita" && ot2.welcome.ipl === "https://samplepartner.wylth.com" && ot2.stage === "With service RM", "desk created: primary, secondary (fixed pair) and engagement RM are picked and the step opens", JSON.stringify(ot2.srm && [ot2.srm.p.k, ot2.srm.s.k, ot2.srm.e && ot2.srm.e.k, ot2.welcome, ot2.stage]));
+  ok(ot2.teams.cs.s === "RTA forwarding done - onboarding completed" && !ot2.teams.srm.wait && ot2.srm && ot2.srm.p.k === "Deepali" && ot2.srm.s.k === "Dipa" && ot2.srm.e.k === "Ankita" && ot2.welcome.ipl === "https://samplepartner.wylth.com" && ot2.stage === "With ops, app support and service RM" && !ot2.teams.asup.wait && !ot2.teams.ops.wait, "RTA forwarding done: service RMs picked (primary, fixed-pair secondary, engagement) and service RM, app support and operations all open together", JSON.stringify(ot2.srm && [ot2.srm.p.k, ot2.srm.s.k, ot2.srm.e && ot2.srm.e.k, ot2.welcome, ot2.stage]));
   ok(srmMail && upserts.some(x => x.email === "deepali@wylth.com") && (srmMail.emailCc || []).includes("dipa@wylth.com") && (srmMail.emailCc || []).includes("ankitas@wylth.com") && (srmMail.emailCc || []).includes("rm1@wylth.com") && srmMail.attachments && srmMail.attachments.length === 1 && /Row for the SRM Master File/.test(srmMail.html) && /\/otu\/opp1abcdefgh\.srm\./.test(srmMail.html) && /Sample Partner_123456 - Wylth_PR/.test(srmMail.html), "the primary service RM gets the details, the Excel, the SRM Master File row and an update link; secondary, engagement RM and sales RM in copy", JSON.stringify(srmMail && srmMail.emailCc));
   // Service RM hand-over -> app support (Abhijit) and operations
   r = await act(tokA, { action: "otupd", id: "opp1abcdefgh", team: "srm", s: "Hand-over done", wag: " " });
@@ -245,8 +245,8 @@ ok(!/bse-secret/.test(html) && /Leave blank to keep it/.test(html), "opening the
   ok(/WhatsApp group name/.test(pg) && /Sample Partner_123456 - Wylth_PR/.test(pg), "the service RM's page pre-fills the WhatsApp group name");
   await go(srmLink, "by=Deepali&s=Hand-over+done&wag=Sample+Partner_123456+-+Wylth_PR&note=Welcome+call+and+group+done");
   ot2 = JSON.parse(kv.get("ot:opp1abcdefgh"));
-  const opsM = sent.slice(n3).find(x => /\| Operations$/.test(x.subject || "")), asM = sent.slice(n3).find(x => /\| App support$/.test(x.subject || ""));
-  ok(ot2.teams.srm.s === "Hand-over done" && !ot2.teams.asup.wait && !ot2.teams.ops.wait && ot2.stage === "With app support and ops", "hand-over done opens app support and operations", ot2.stage);
+  const opsM = sent.slice(n2).find(x => /\| Operations$/.test(x.subject || "")), asM = sent.slice(n2).find(x => /\| App support$/.test(x.subject || ""));
+  ok(ot2.teams.srm.s === "Hand-over done" && !ot2.teams.asup.wait && !ot2.teams.ops.wait && ot2.stage === "With ops, app support and service RM", "after the hand-over, app support and operations stay open (they opened with customer success)", ot2.stage);
   ok(opsM && opsM.attachments && opsM.attachments.length === 1 && /QC done/.test(opsM.html) && asM && upserts.some(x => x.email === "abhijit@wylth.com") && upserts.some(x => /^wylth\.operations@/i.test(x.email)), "operations gets the full Excel and app support (Abhijit) gets its part");
   // Operations QC done -> welcome mail to the partner
   const n4 = sent.length;
@@ -272,7 +272,7 @@ ok(!/bse-secret/.test(html) && /Leave blank to keep it/.test(html), "opening the
   const base = JSON.parse(kv.get("ot:opp1abcdefgh")), ix = JSON.parse(kv.get("ot:index"));
   for (let i = 0; i < 65; i++) { const id = "oppalloc" + String(i).padStart(4, "0"), c = JSON.parse(JSON.stringify(base)); c.id = id; delete c.srm; c.welcome = {}; c.teams = { cs: { s: "Not started", on: c.at }, srm: { s: "Waiting", wait: true }, asup: { s: "Waiting", wait: true }, ops: { s: "Waiting", wait: true } }; kv.set("ot:" + id, JSON.stringify(c)); ix.push(id); }
   kv.set("ot:index", JSON.stringify(ix));
-  for (let i = 0; i < 65; i++) await act(tokA, { action: "otupd", id: "oppalloc" + String(i).padStart(4, "0"), team: "cs", s: "Desk created - onboarding done", ipl: "https://x.wylth.com" });
+  for (let i = 0; i < 65; i++) await act(tokA, { action: "otupd", id: "oppalloc" + String(i).padStart(4, "0"), team: "cs", s: "RTA forwarding done - onboarding completed", ipl: "https://x.wylth.com" });
   const cnt = JSON.parse(kv.get("ot:srmcnt")), all = ix.filter(id => id.startsWith("oppalloc")).map(id => JSON.parse(kv.get("ot:" + id)).srm), tot = 66;
   const want = { Deepali: 15.15, Dipa: 15.15, Koyal: 15.15, Pooja: 15.15, Priyanka: 15.15, Siddhant: 12.12, Sujit: 12.12 };
   ok(Object.keys(want).every(k => Math.abs(cnt[k] - want[k] / 99.99 * tot) <= 1), "66 clients split by the Excel shares (15.15% x 5, 12.12% for Siddhant and Sujit)", JSON.stringify(cnt));
@@ -309,7 +309,11 @@ ok(r.status === 200 && Array.isArray(r.body.all) && r.body.all.length === 2, "th
   const hs = sent.slice(h0), csMail = hs.find(x => /^NEW ONBOARDING DETAILS-ARN-123456/.test(x.subject || "")), held = hs.filter(x => /^\[ON HOLD - would go to /.test(x.subject || ""));
   ok(gh.status === 200 && csMail && !/ON HOLD/.test(csMail.subject), "on hold: customer success still gets the onboarding form as normal", gh.status + " " + hs.map(x => x.subject).join(" | ").slice(0, 300));
   ok(held.length >= 1 && held.every(x => !(x.emailCc || []).length && /would have gone to/.test(x.html)), "on hold: the app / website team mails come to the sales head only, saying who they were for", held.map(x => x.subject).join(" | ").slice(0, 300));
-  const h1 = sent.length; const rr = await act(tokA, { action: "otupd", id: "opp1abcdefgh", team: "app", s: "In progress", note: "test" });
+  let rr = await act(tokA, { action: "otupd", id: "opp1abcdefgh", team: "app", s: "In progress", note: "test" });
+  ok(rr.status === 400 && /Set an ETA/.test(rr.body.error || ""), "an in-progress status needs an ETA", JSON.stringify(rr.body));
+  const eta1 = new Date(Date.now() + 2 * 864e5 + 198e5).toISOString().slice(0, 16);
+  const h1 = sent.length; rr = await act(tokA, { action: "otupd", id: "opp1abcdefgh", team: "app", s: "In progress", note: "test", eta: eta1 });
+  ok(rr.status === 200 && JSON.parse(kv.get("ot:opp1abcdefgh")).teams.app.eta && /ETA /.test(rr.body.item.teams.app.note), "the ETA is saved and shown with the step in the tracker", JSON.stringify(rr.body).slice(0, 200));
   const up = sent.slice(h1);
   ok(rr.status === 200 && up.length >= 1 && up.every(x => /^\[ON HOLD/.test(x.subject || "") && !(x.emailCc || []).length), "on hold: status update mails also come to the sales head only", up.map(x => x.subject).join(" | ").slice(0, 200)); }
 { // two ARNs: ARN 2 gives only its own details; the Excel fills its column from ARN 1 for the rest
@@ -322,4 +326,31 @@ ok(r.status === 200 && Array.isArray(r.body.all) && r.body.all.length === 2, "th
     if (process.env.XLSX_OUT2) (await import("node:fs")).writeFileSync(process.env.XLSX_OUT2, xb);
     const xs2 = xb.toString("latin1"), cnt = s => xs2.split(s).length - 1;
     ok(xs2.includes("ARN-654321") && xs2.includes("mfu2") && cnt("Sample Advisors Pvt Ltd") >= 3 && cnt("1 Test Road, Pune 411001") >= 2, "the Excel's ARN 2 column repeats name, PAN and address from ARN 1 and has ARN 2's own logins"); } }
+// ---- 29 Dec: primary ARN, up to 10 ARNs, BSE version, Fundsnet note, ETA-based reminders
+const ageOnb = () => { const o = JSON.parse(kv.get("onb:opp1abcdefgh")); o.at = new Date(Date.now() - 12e4).toISOString(); kv.set("onb:opp1abcdefgh", JSON.stringify(o)); };
+const perArn = n => ({ ["arnCode_" + n]: String(700000 + n), ["platYN_" + n]: "No", ["kfinUser_" + n]: "k" + n, ["kfinPass_" + n]: "kp" + n, ["kfinOk_" + n]: full.kfinOk, ["camsEmail_" + n]: "c" + n + "@client.test", ["camsOk_" + n]: full.camsOk });
+{ ageOnb(); const n0 = sent.length, g = await post({ data: Object.assign({}, full, perArn(2), { nEnt: "2", primary: "2" }) }), j = await g.json();
+  const m = sent.slice(n0).find(x => /^NEW ONBOARDING DETAILS-/.test(x.subject || ""));
+  ok(g.status === 200 && m && /^NEW ONBOARDING DETAILS-ARN-700002, ARN-123456/.test(m.subject) && /Primary ARN \(for operations mapping\)/.test(m.html) && /ARN-700002/.test(m.html), "with 2 ARNs the partner picks the primary: it leads the subject and is named in the customer success mail", (m && m.subject) + " " + JSON.stringify(j).slice(0, 120));
+  if (m) { const xb = Buffer.from(await (await worker.fetch(new Request(m.attachments[0]), env, { waitUntil() {} })).arrayBuffer()).toString("latin1");
+    ok(xb.includes("ARN 2 (Primary)") && !xb.includes("ARN 1 (Primary)") && xb.includes("BSE StAR MF 2.0"), "the Excel marks the chosen ARN as primary and has the BSE version"); }
+  const ot = JSON.parse(kv.get("ot:opp1abcdefgh")); ok(/^ARN-700002/.test(ot.code), "the tracker uses the primary ARN first (portal user ID, WhatsApp group)", ot.code); }
+{ ageOnb(); let d = Object.assign({}, full, { nEnt: "10", primary: "1" }); for (let n = 2; n <= 10; n++) Object.assign(d, perArn(n));
+  const n0 = sent.length, g = await post({ data: d }), j = await g.json(), m = sent.slice(n0).find(x => /^NEW ONBOARDING DETAILS-/.test(x.subject || ""));
+  ok(g.status === 200 && m && (m.subject.match(/ARN-\d+/g) || []).length === 10 && /ARN-700010/.test(m.subject), "a partner can give up to 10 ARNs in one form, with one customer success mail", (m && m.subject.slice(0, 120)) + " " + JSON.stringify(j).slice(0, 120));
+  if (m) { const xr = Buffer.from(await (await worker.fetch(new Request(m.attachments[0]), env, { waitUntil() {} })).arrayBuffer()), xb = xr.toString("latin1"); if (process.env.XLSX_OUT10) (await import("node:fs")).writeFileSync(process.env.XLSX_OUT10, xr); ok(xb.includes("ARN 10") && xb.includes("c10@client.test"), "the Excel has a column for each of the 10 ARNs"); }
+  ageOnb(); const g11 = await post({ data: Object.assign({}, d, { nEnt: "11" }) }); ok(g11.status === 200 && JSON.parse(kv.get("onb:opp1abcdefgh")).data.nEnt === "10", "more than 10 is capped at 10"); }
+{ const pg = await (await worker.fetch(new Request(url), env, { waitUntil() {} })).text();
+  ok(/CAMS SOA/.test(pg) && /"max":10/.test(pg) && /BSE StAR MF version/.test(pg) && /Registration with CAMS and KFintech is mandatory/.test(pg) && /id="f_primary"/.test(pg), "the form has the BSE version, the no-Fundsnet warning, the CAMS / KFintech registration note, a primary ARN picker and room for 10 ARNs"); }
+{ // ETA: no reminder before it; one when it passes; then not again the same day
+  const o = JSON.parse(kv.get("ot:opp1abcdefgh"));
+  for (const k of Object.keys(o.teams)) if (k !== "app") { o.teams[k] = { s: "Waiting", wait: true }; }
+  o.teams.app = { s: "In progress", at: new Date(Date.now() - 5 * 36e5).toISOString(), eta: new Date(Date.now() + 36e5).toISOString() }; kv.set("ot:opp1abcdefgh", JSON.stringify(o));
+  let n0 = sent.length; await act(tokA, { action: "otremind" });
+  ok(!sent.slice(n0).some(x => /^REMINDER: .*\| App team/.test(x.subject || "")), "no reminder while the ETA is still ahead, even hours after the last update");
+  o.teams.app.eta = new Date(Date.now() - 6e4).toISOString(); kv.set("ot:opp1abcdefgh", JSON.stringify(o)); kv.delete("ot:remrun");
+  n0 = sent.length; await act(tokA, { action: "otremind" }); const rm = sent.slice(n0).find(x => /REMINDER: .*\| App team/.test(x.subject || ""));
+  ok(rm && /has passed/.test(rm.html), "once the ETA passes, the team gets a reminder saying so", sent.slice(n0).map(x => x.subject).join(" | ").slice(0, 200));
+  kv.delete("ot:remrun"); n0 = sent.length; await act(tokA, { action: "otremind" });
+  ok(!sent.slice(n0).some(x => /REMINDER: .*\| App team/.test(x.subject || "")), "after that, not again the same day"); }
 console.log(pass + " passed, " + fail + " failed"); process.exit(fail ? 1 : 0);
