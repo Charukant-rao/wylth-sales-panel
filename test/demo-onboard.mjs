@@ -130,7 +130,7 @@ ok(g.status === 400 && /Date of birth/.test((await g.json()).error), "an individ
     kv.set("ot:opp1abcdefgh", JSON.stringify({ id: "opp1abcdefgh", at: t0, flow: 1, teams: { cs: { s: "Not started", on: t0 }, ops: { s: "Not started", on: t0 } }, log: [] }));
     const n0 = sent.length; gg = await post({ data: full }); jj = await gg.json();
     const o1 = JSON.parse(kv.get("ot:opp1abcdefgh") || "{}"), sj = sent.slice(n0).map(x => x.subject || "");
-    ok(gg.status === 200 && o1.flow === 2 && o1.teams.ops && o1.teams.ops.wait && !sj.some(s => /\| Operations/.test(s)) && sj.some(s => /^NEW ONBOARDING DETAILS-ARN-123456 \(updated\)$/.test(s)), "an update to an older form goes to customer success (and app / website) only; operations waits for customer success", sj.join(" | ").slice(0, 300));
+    ok(gg.status === 200 && o1.flow === 3 && o1.teams.desk && !o1.teams.desk.wait && o1.teams.cs.wait && o1.teams.ops && o1.teams.ops.wait && !sj.some(s => /\| Operations/.test(s)) && sj.some(s => /^NEW ONBOARDING DETAILS-ARN-123456 \(updated\)$/.test(s)), "an update to an older form moves it to the 4-step order: desk (Ashutosh) first, operations waits", sj.join(" | ").slice(0, 300));
     kv.delete("onb:opp1abcdefgh"); kv.delete("ot:opp1abcdefgh"); kv.delete("ot:index"); }
   const html2 = await (await worker.fetch(new Request(url), env, { waitUntil() {} })).text();
   { kv.set("paylink", JSON.stringify({ url: "https://www.wylth.com/payment" })); const hp = await (await worker.fetch(new Request(url), env, { waitUntil() {} })).text(); kv.delete("paylink");
@@ -371,6 +371,17 @@ const perArn = n => ({ ["arnCode_" + n]: String(700000 + n), ["platYN_" + n]: "N
   ok(picks.every(p => /^(Sujit|Siddhant)\//.test(p)) && /^Sujit\//.test(picks[0]) && picks.filter(p => /^Sujit/.test(p)).length > picks.filter(p => /^Siddhant/.test(p)).length, "with today's SRM Master File counts, new clients go to the SRMs furthest below their share (Sujit first, then Siddhant)", picks.join(" "));
   ok(/\/Sushila$/.test(picks[0]) && picks.slice(0, 12).filter(p => /Sushila$/.test(p)).length >= 10, "the engagement RM with the fewest Approved partners (Sushila) gets the new ones", picks.join(" "));
   kv.delete("srmbase"); }
+{ // Clients already in the tracker under the old order move to the 4-step order (like Ameer Ansari on 29 Dec)
+  const base = JSON.parse(kv.get("ot:opp1abcdefgh")), mk = (id, flow, teams) => { const c = JSON.parse(JSON.stringify(base)); c.id = id; c.flow = flow; c.teams = teams; delete c.srm; kv.set("ot:" + id, JSON.stringify(c)); const ix = JSON.parse(kv.get("ot:index") || "[]"); ix.includes(id) || ix.push(id); kv.set("ot:index", JSON.stringify(ix)); };
+  mk("oppoldflow1", 1, { cs: { s: "Done", by: "Ashutosh" }, ops: { s: "Not started" }, app: { s: "Done" } });
+  mk("oppoldflow2", 2, { cs: { s: "Not started" }, srm: { s: "Waiting", wait: true }, asup: { s: "Waiting", wait: true }, ops: { s: "Waiting", wait: true } });
+  mk("oppoldbusy", 1, { cs: { s: "Done" }, ops: { s: "Data upload in progress" } });
+  const n0 = sent.length, r = await act(tokA, { action: "otlist" }), it = id => (r.body.items || []).find(x => x.id === id) || {};
+  const a = it("oppoldflow1"), b = it("oppoldflow2"), c = it("oppoldbusy");
+  ok(a.flow === 3 && a.teams.desk && a.teams.desk.dn && a.teams.cs.s === "Not started" && a.teams.ops.wait && a.teams.asup.wait && a.stage === "With customer success", "an older client whose customer success step was done: desk counts as done, customer success does the second check next, operations waits", JSON.stringify(a.teams && Object.fromEntries(Object.entries(a.teams).map(([k, t]) => [k, t.s]))));
+  ok(b.flow === 3 && b.teams.desk && b.teams.desk.s === "Not started" && b.teams.cs.wait && b.teams.ops.wait && b.stage === "With desk creation", "an older client not started yet starts with Ashutosh (desk); everyone else waits", JSON.stringify(b.teams && Object.fromEntries(Object.entries(b.teams).map(([k, t]) => [k, t.s]))));
+  ok(c.flow === 1 && !c.teams.desk, "a client where operations has already started work is left as it is");
+  ok(!sent.slice(n0).some(x => /\| Operations/.test(x.subject || "")), "moving them sends no mail to operations"); }
 { // ETA: no reminder before it; one when it passes; then not again the same day
   const o = JSON.parse(kv.get("ot:opp1abcdefgh"));
   for (const k of Object.keys(o.teams)) if (k !== "app") { o.teams[k] = { s: "Waiting", wait: true }; }
