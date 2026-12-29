@@ -59,7 +59,8 @@ function clientMain() {
     if (!r.ok) throw new Error(j.error || "Request failed (" + r.status + ")");
     return j;
   };
-  const load = (force) => { if (!token) return Promise.resolve(null); if (cfg && !force) return Promise.resolve(cfg); if (loading && !force) return loading; loading = api("/api/paylink").then(j => (cfg = j)).catch(() => null).finally(() => { loading = null; }); return loading; };
+  const tok = () => { if (!token) { const t = G("TOKEN"); if (typeof t === "string" && t) token = t; } return token; };
+  const load = (force) => { if (!tok()) return Promise.resolve(null); if (cfg && !force) return Promise.resolve(cfg); if (loading && !force) return loading; loading = api("/api/paylink").then(j => (cfg = j)).catch(() => null).finally(() => { loading = null; }); return loading; };
   const lead = () => { const S = G("S"), id = S && S.leadPage, L = G("leads"); return id && Array.isArray(L) ? L.find(x => x.id === id) : null; };
   const copy = v => { const c = G("copyText"); if (typeof c === "function") return c(v); try { navigator.clipboard.writeText(v); say("Link copied"); } catch (e) { prompt("Copy the link", v); } };
 
