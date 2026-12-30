@@ -102,7 +102,7 @@ ok(/U00000MH2020PTC000000/.test(html) && /Private Limited Company","entityName/.
 r = await act(tokR, { action: "onblink", id: "opp1abcdefgh" });
 ok(r.body.draft && r.body.draft.at && !r.body.sub, "the RM sees that the client has started the form", JSON.stringify(r.body.draft));
 const LOGO_URL = (await (await post({ upload: 1, name: "logo.png", type: "image/png", data: "data:image/png;base64," + Buffer.from("PNGDATA").toString("base64") })).json()).url;
-const full = { kind: "arn", nEnt: "1", clientType: "New client", paidFor: "Platform, App", amount: "50000", payType: "Part payment", balance: "10000", discount: "999", partnerType: "Distributor", partnerCat: "Private Limited Company", entityName: "Sample Advisors Pvt Ltd", arnName: "Sample Advisors", pan: "abcce1234f", doi: "2020-04-01", regNo: "U00000MH2020PTC000000", authName: "Sample Director", authDesig: "Director", authPan: "ABCDE1234G", nationality: "Indian", mobile: "9800000001", email: "partner@client.test", address: "1 Test Road, Pune 411001", arnCode: "ARN-123456", arnValidity: "2028-08-22", sif: "No", pms: "Yes", aprn: "APRN00001", aprnValidity: "2027-01-01", aif: "No", platYN: "Yes", plats: "BSE, NSE", platDefault: "NSE", bseVer: "BSE StAR MF 2.0", bseMember: "1234", bseUser: "bseuser", bsePass: "bse-secret", nseUser: "nseapi", nseMember: "1032333", nseKeyMember: "km-secret", nseSecret: "nse-secret", fnHas: "Yes", kfinPass: "kfin-secret", kfinOk: "Verified: I logged in to KFintech DSS with this user name and password", camsOk: "Registered: CAMS accepted this email", fnQ1: "Pune", invName: "Sample Advisors Pvt Ltd", invAddress: "1 Test Road, Pune 411001", invPan: "ABCCE1234F", euinName: "Sample Director", euinCode: "e123456", portalUrl: "samplewealth", kfinUser: "kuser", camsEmail: "cams@client.test", fnUser: "fnuser", fnPass: "fn-secret", fnQ2: "Nokia", fnQ3: "Hero", fnQ4: "Blue", fnQ5: "Titan", fnQ6: "SBI", fnQ7: "Tom", fnQ8: "May", authMobile: "9800000002", authEmail: "director@client.test", partners: "Sample Director", appColours: "Teal", appContact: "Sample 9800000003", webColours: "Teal", webAbout: "About us text", webContact: "1 Test Road, Pune 411001", prodApp: "Yes", prodWeb: "Yes", appName: "Sample Wealth", appPlay: "No", appApple: "No", webHasDomain: "Yes", webDomain: "samplewealth.test", webBizName: "Sample Wealth", webPages: "Home, About us", webCurrent: "www.oldsite.test", webServices: "Mutual funds", logo: LOGO_URL, evil: "x" };
+const full = { kind: "arn", nEnt: "1", clientType: "New client", paidFor: "Platform, App", amount: "50000", payType: "Part payment", balance: "10000", discount: "999", partnerType: "Distributor", partnerCat: "Private Limited Company", entityName: "Sample Advisors Pvt Ltd", arnName: "Sample Advisors", pan: "abcce1234f", doi: "2020-04-01", regNo: "U00000MH2020PTC000000", authName: "Sample Director", authDesig: "Director", authPan: "ABCDE1234G", nationality: "Indian", mobile: "9800000001", email: "partner@client.test", address: "1 Test Road, Pune 411001", arnCode: "ARN-123456", arnValidity: "2028-08-22", sif: "No", pms: "Yes", aprn: "APRN00001", aprnValidity: "2027-01-01", aif: "No", plats: "BSE, NSE", platDefault: "NSE", bseVer: "BSE StAR MF 2.0", bseMember: "1234", bseUser: "bseuser", bsePass: "bse-secret", nseUser: "nseapi", nseMember: "1032333", nseKeyMember: "km-secret", nseSecret: "nse-secret", fnHas: "Yes", kfinPass: "kfin-secret", kfinOk: "Verified: I logged in to KFintech DSS with this user name and password", camsOk: "Registered: CAMS accepted this email", fnQ1: "Pune", invName: "Sample Advisors Pvt Ltd", invAddress: "1 Test Road, Pune 411001", invPan: "ABCCE1234F", euinName: "Sample Director", euinCode: "e123456", portalUrl: "samplewealth", kfinUser: "kuser", camsEmail: "cams@client.test", fnUser: "fnuser", fnPass: "fn-secret", fnQ2: "Nokia", fnQ3: "Hero", fnQ4: "Blue", fnQ5: "Titan", fnQ6: "SBI", fnQ7: "Tom", fnQ8: "May", authMobile: "9800000002", authEmail: "director@client.test", partners: "Sample Director", appColours: "Teal", appContact: "Sample 9800000003", webColours: "Teal", webAbout: "About us text", webContact: "1 Test Road, Pune 411001", prodApp: "Yes", prodWeb: "Yes", appName: "Sample Wealth", appPlay: "No", appApple: "No", webHasDomain: "Yes", webDomain: "samplewealth.test", webBizName: "Sample Wealth", webPages: "Home, About us", webCurrent: "www.oldsite.test", webServices: "Mutual funds", logo: LOGO_URL, evil: "x" };
 g = await post({ data: Object.assign({}, full, { regNo: "", bsePass: "" }) });
 ok(g.status === 400 && /Registration number/.test((await g.json()).error) , "fields that depend on the category or platform are required when they apply (CIN for a company, BSE password)", g.status + "");
 g = await post({ data: Object.assign({}, full, { partnerCat: "Individual", dob: "", regNo: "", authName: "" }) });
@@ -110,19 +110,39 @@ ok(g.status === 400 && /Date of birth/.test((await g.json()).error), "an individ
 { // KFintech / CAMS must be verified by the client; a second ARN asks only its own details
   let gg = await post({ data: Object.assign({}, full, { kfinOk: "" }) }), jj = await gg.json();
   ok(gg.status === 400 && /Check your KFintech login/.test(jj.error), "the client must verify the KFintech login before submitting", jj.error);
-  gg = await post({ data: Object.assign({}, full, { nEnt: "2", arnCode_2: "ARN-654321", platYN_2: "No", kfinUser_2: "k2", kfinPass_2: "k2-secret" }) }); jj = await gg.json();
+  gg = await post({ data: Object.assign({}, full, { nEnt: "2", arnCode_2: "ARN-654321", plats_2: "None", kfinUser_2: "k2", kfinPass_2: "k2-secret" }) }); jj = await gg.json();
   ok(gg.status === 400 && /Check your KFintech login \(ARN 2\)/.test(jj.error) && /CAMS registered email ID \(ARN 2\)/.test(jj.error) && !/PAN \(ARN 2\)|Address \(ARN 2\)|ARN validity \(ARN 2\)|Invoice/.test(jj.error), "ARN 2 asks only for its code, platform logins and KFintech / CAMS (not PAN, address, invoice; validity optional)", jj.error);
   gg = await post({ data: Object.assign({}, full, { kfinUser: "", kfinOk: "", camsEmail: "", camsOk: "", fnHas: "No", fnUser: "", fnPass: "", fnQ1: "" }) }); jj = await gg.json();
   ok(gg.status === 400 && /KFintech/.test(jj.error || "") && /CAMS/.test(jj.error || "") && !/Fundsnet/.test(jj.error || ""), "KFintech and CAMS stay compulsory (with verify); only Fundsnet can be answered No", jj.error || gg.status + "");
   gg = await post({ data: Object.assign({}, full, { fnHas: "No", fnUser: "", fnPass: "", fnQ1: "" }) }); jj = await gg.json();
   ok(gg.status === 200, "a partner without Fundsnet answers No and is not asked for Fundsnet details", jj.error || gg.status + "");
   kv.delete("onb:opp1abcdefgh"); kv.delete("ot:opp1abcdefgh"); kv.delete("ot:index"); // undo that test submission for the checks below
-  gg = await post({ data: Object.assign({}, full, { payType: "" }) }); jj = await gg.json();
-  ok(gg.status === 400 && /payment type/.test(jj.error || ""), "the payment type (full or part payment) is required", jj.error || gg.status + "");
-  gg = await post({ data: Object.assign({}, full, { payType: "Part payment", balance: "" }) }); jj = await gg.json();
-  ok(gg.status === 400 && /balance pending/.test(jj.error || ""), "a part payment needs the balance pending", jj.error || gg.status + "");
-  gg = await post({ data: Object.assign({}, full, { payType: "Full payment", balance: "5000" }) }); jj = await gg.json();
-  ok(gg.status === 200 && !JSON.parse(kv.get("onb:opp1abcdefgh")).data.balance, "a full payment keeps no balance pending", jj.error || gg.status + "");
+  html = await (await worker.fetch(new Request(url), env, { waitUntil() {} })).text();
+  ok(!/id="f_payType"/.test(html) && !/id="f_balance"/.test(html), "no payment type choice, and no balance box when the proposal has no instalments");
+  gg = await post({ data: Object.assign({}, full, { payType: "", balance: "5000" }) }); jj = await gg.json();
+  { const d0 = gg.status === 200 && JSON.parse(kv.get("onb:opp1abcdefgh")).data; ok(d0 && !d0.balance && d0.payType === "Full payment", "without instalments in the proposal the form is a full payment and keeps no balance", jj.error || gg.status + ""); }
+  kv.delete("onb:opp1abcdefgh"); kv.delete("ot:opp1abcdefgh"); kv.delete("ot:index");
+  const qPrev = kv.get("quotes");
+  kv.set("quotes", JSON.stringify({ seq: 9, by: { opp1abcdefgh: [{ no: "Q-1", pay: { paid: 30000, balance: 20000, sched: [{ d: "2026-12-30", a: 30000 }, { d: "2027-01-30", a: 20000 }] } }] } }));
+  html = await (await worker.fetch(new Request(url), env, { waitUntil() {} })).text();
+  ok(/id="f_balance"/.test(html) && /2 instalments/.test(html) && /value="20000"/.test(html), "with an instalment proposal the balance box shows, filled from the proposal");
+  gg = await post({ data: Object.assign({}, full, { balance: "" }) }); jj = await gg.json();
+  ok(gg.status === 400 && /balance pending/.test(jj.error || ""), "an instalment proposal needs the balance pending", jj.error || gg.status + "");
+  gg = await post({ data: Object.assign({}, full, { balance: "20000" }) }); jj = await gg.json();
+  { const d1 = gg.status === 200 && JSON.parse(kv.get("onb:opp1abcdefgh")).data; ok(d1 && d1.balance === "20000" && /Instalments/.test(d1.payType), "the instalment balance is kept", jj.error || gg.status + ""); }
+  kv.delete("onb:opp1abcdefgh"); kv.delete("ot:opp1abcdefgh"); kv.delete("ot:index");
+  ok(/value="both"/.test(html) && /Both \(ARN and RIA\)/.test(html), "the form offers a third kind: Both (ARN and RIA)");
+  gg = await post({ data: Object.assign({}, full, { kind: "both", balance: "20000" }) }); jj = await gg.json();
+  ok(gg.status === 400 && /RIA registration number/.test(jj.error || ""), "Both asks for the RIA registration as well", jj.error || gg.status + "");
+  gg = await post({ data: Object.assign({}, full, { kind: "both", balance: "20000", riaCodeB: "INA000012345", riaNameB: "Sample RIA" }) }); jj = await gg.json();
+  { const d2 = gg.status === 200 && JSON.parse(kv.get("onb:opp1abcdefgh")).data; ok(d2 && d2.kind === "arn" && d2.alsoRia === "Yes" && d2.riaCodeB === "INA000012345", "Both is saved as an ARN partner that is also an RIA, with the RIA number", jj.error || gg.status + ""); }
+  kv.delete("onb:opp1abcdefgh"); kv.delete("ot:opp1abcdefgh"); kv.delete("ot:index");
+  gg = await post({ data: Object.assign({}, full, { plats: "BSE, None", balance: "20000" }) }); jj = await gg.json();
+  ok(gg.status === 400 && /None/.test(jj.error || ""), "platforms: None cannot be picked with BSE / NSE / MFU", jj.error || gg.status + "");
+  gg = await post({ data: Object.assign({}, full, { plats: "None", platDefault: "", bseUser: "", bsePass: "", bseMember: "", nseUser: "", nseMember: "", nseSecret: "", balance: "20000" }) }); jj = await gg.json();
+  ok(gg.status === 200, "platforms: None needs no platform logins or default platform", jj.error || gg.status + "");
+  kv.delete("onb:opp1abcdefgh"); kv.delete("ot:opp1abcdefgh"); kv.delete("ot:index");
+  qPrev == null ? kv.delete("quotes") : kv.set("quotes", qPrev);
   kv.delete("onb:opp1abcdefgh"); kv.delete("ot:opp1abcdefgh"); kv.delete("ot:index");
   // A form first submitted under the old flow (ops opened at once) and updated now: ops must wait for customer success
   { const t0 = new Date(Date.now() - 3 * 864e5).toISOString();
@@ -236,7 +256,7 @@ ok(!/bse-secret/.test(html) && /Leave blank to keep it/.test(html), "opening the
   ot2 = JSON.parse(kv.get("ot:opp1abcdefgh"));
   const csM = sent.slice(n2).find(x => /\| Customer success$/.test(x.subject || ""));
   ok(!ot2.teams.cs.wait && ot2.teams.srm.wait && ot2.teams.asup.wait && ot2.teams.ops.wait && ot2.stage === "With customer success" && ot2.welcome.ipl === "https://samplepartner.wylth.com", "desk created: only customer success opens next", ot2.stage);
-  ok(csM && upserts.some(x => /^customer\.success@/i.test(x.email)) && csM.attachments && csM.attachments.length === 1 && /second verification/i.test(csM.html) && /\/otu\/opp1abcdefgh\.cs\./.test(csM.html) && (csM.emailCc || []).includes("rm1@wylth.com"), "customer success gets the Excel and its update link for the second verification, sales RM in copy");
+  ok(csM && upserts.some(x => /^customer\.success@/i.test(x.email)) && csM.attachments && csM.attachments.length === 1 && /second verification/i.test(csM.html) && /RTA forwarding/.test(csM.html) && /Your step now/.test(csM.html) && /\/otu\/opp1abcdefgh\.cs\./.test(csM.html) && (csM.emailCc || []).includes("rm1@wylth.com"), "customer success gets the Excel and its update link for the second verification, sales RM in copy");
   const csLink = linkOf(csM, "cs"); n2 = sent.length;
   await go(csLink, "by=Chitra&s=Second+verification+done+-+credentials+confirmed&note=All+logins+checked");
   ot2 = JSON.parse(kv.get("ot:opp1abcdefgh"));
@@ -327,7 +347,7 @@ ok(r.status === 200 && Array.isArray(r.body.all) && r.body.all.length === 2, "th
   ok(rr.status === 200 && up.length >= 1 && up.every(x => /^\[ON HOLD/.test(x.subject || "") && !(x.emailCc || []).length), "on hold: status update mails also come to the sales head only", up.map(x => x.subject).join(" | ").slice(0, 200)); }
 { // two ARNs: ARN 2 gives only its own details; the Excel fills its column from ARN 1 for the rest
   const o = JSON.parse(kv.get("onb:opp1abcdefgh")); o.at = new Date(Date.now() - 12e4).toISOString(); kv.set("onb:opp1abcdefgh", JSON.stringify(o));
-  const v2 = { nEnt: "2", arnCode_2: "654321", platYN_2: "Yes", plats_2: "MFU", platDefault_2: "MFU", mfuUser_2: "mfu2", mfuPass_2: "mfu2-secret", kfinUser_2: "k2", kfinPass_2: "k2-secret", kfinOk_2: full.kfinOk, camsEmail_2: "cams2@client.test", camsOk_2: full.camsOk };
+  const v2 = { nEnt: "2", arnCode_2: "654321", plats_2: "MFU", platDefault_2: "MFU", mfuUser_2: "mfu2", mfuPass_2: "mfu2-secret", kfinUser_2: "k2", kfinPass_2: "k2-secret", kfinOk_2: full.kfinOk, camsEmail_2: "cams2@client.test", camsOk_2: full.camsOk };
   const n0 = sent.length, g2 = await post({ data: Object.assign({}, full, v2) }), j2 = await g2.json();
   const m2 = sent.slice(n0).find(x => /^NEW ONBOARDING DETAILS-ARN-123456, ARN-654321/.test(x.subject || ""));
   ok(g2.status === 200 && m2, "a 2-ARN form goes through with only ARN 2's own details, subject lists both ARNs", g2.status + " " + JSON.stringify(j2).slice(0, 200));
@@ -337,7 +357,7 @@ ok(r.status === 200 && Array.isArray(r.body.all) && r.body.all.length === 2, "th
     ok(xs2.includes("ARN-654321") && xs2.includes("mfu2") && cnt("Sample Advisors Pvt Ltd") >= 3 && cnt("1 Test Road, Pune 411001") >= 2, "the Excel's ARN 2 column repeats name, PAN and address from ARN 1 and has ARN 2's own logins"); } }
 // ---- 29 Dec: primary ARN, up to 10 ARNs, BSE version, Fundsnet note, ETA-based reminders
 const ageOnb = () => { const o = JSON.parse(kv.get("onb:opp1abcdefgh")); o.at = new Date(Date.now() - 12e4).toISOString(); kv.set("onb:opp1abcdefgh", JSON.stringify(o)); };
-const perArn = n => ({ ["arnCode_" + n]: String(700000 + n), ["platYN_" + n]: "No", ["kfinUser_" + n]: "k" + n, ["kfinPass_" + n]: "kp" + n, ["kfinOk_" + n]: full.kfinOk, ["camsEmail_" + n]: "c" + n + "@client.test", ["camsOk_" + n]: full.camsOk });
+const perArn = n => ({ ["arnCode_" + n]: String(700000 + n), ["plats_" + n]: "None", ["kfinUser_" + n]: "k" + n, ["kfinPass_" + n]: "kp" + n, ["kfinOk_" + n]: full.kfinOk, ["camsEmail_" + n]: "c" + n + "@client.test", ["camsOk_" + n]: full.camsOk });
 { ageOnb(); const n0 = sent.length, g = await post({ data: Object.assign({}, full, perArn(2), { nEnt: "2", primary: "2" }) }), j = await g.json();
   const m = sent.slice(n0).find(x => /^NEW ONBOARDING DETAILS-/.test(x.subject || ""));
   ok(g.status === 200 && m && /^NEW ONBOARDING DETAILS-ARN-700002, ARN-123456/.test(m.subject) && /Primary ARN \(for operations mapping\)/.test(m.html) && /ARN-700002/.test(m.html), "with 2 ARNs the partner picks the primary: it leads the subject and is named in the customer success mail", (m && m.subject) + " " + JSON.stringify(j).slice(0, 120));
@@ -381,7 +401,12 @@ const perArn = n => ({ ["arnCode_" + n]: String(700000 + n), ["platYN_" + n]: "N
   ok(a.flow === 3 && a.teams.desk && a.teams.desk.dn && a.teams.cs.s === "Not started" && a.teams.ops.wait && a.teams.asup.wait && a.stage === "With customer success", "an older client whose customer success step was done: desk counts as done, customer success does the second check next, operations waits", JSON.stringify(a.teams && Object.fromEntries(Object.entries(a.teams).map(([k, t]) => [k, t.s]))));
   ok(b.flow === 3 && b.teams.desk && b.teams.desk.s === "Not started" && b.teams.cs.wait && b.teams.ops.wait && b.stage === "With desk creation", "an older client not started yet starts with Ashutosh (desk); everyone else waits", JSON.stringify(b.teams && Object.fromEntries(Object.entries(b.teams).map(([k, t]) => [k, t.s]))));
   ok(c.flow === 1 && !c.teams.desk, "a client where operations has already started work is left as it is");
-  ok(!sent.slice(n0).some(x => /\| Operations/.test(x.subject || "")), "moving them sends no mail to operations"); }
+  ok(!sent.slice(n0).some(x => /\| Operations/.test(x.subject || "")), "moving them sends no mail to operations");
+  const n1 = sent.length, ru = await act(tokA, { action: "otupd", id: "oppoldflow1", team: "desk", s: "Desk created - partner registered", ipl: "old1.wylth.com", puid: "Old1" });
+  const cm = sent.slice(n1).find(x => /\| Customer success$/.test(x.subject || ""));
+  ok(cm && /RTA forwarding/.test(cm.html) && /Your step now/.test(cm.html), "a client moved to the new order: when Ashutosh marks the desk, customer success still gets its mail (the 29 Dec Ameer gap)", JSON.stringify(ru.body).slice(0, 200));
+  const n3 = sent.length; await act(tokA, { action: "otupd", id: "oppoldflow1", team: "desk", s: "Desk created - partner registered", ipl: "old1.wylth.com", puid: "Old1" });
+  ok(!sent.slice(n3).some(x => /\| Customer success$/.test(x.subject || "")), "customer success is not mailed twice"); }
 { // ETA: no reminder before it; one when it passes; then not again the same day
   const o = JSON.parse(kv.get("ot:opp1abcdefgh"));
   for (const k of Object.keys(o.teams)) if (k !== "app") { o.teams[k] = { s: "Waiting", wait: true }; }
