@@ -222,7 +222,7 @@ ok(!/bse-secret/.test(html) && /Leave blank to keep it/.test(html), "opening the
   const bad = await post({ upload: 1, name: "x.exe", type: "application/x-msdownload", data: "data:application/x-msdownload;base64,AAAA" });
   ok(bad.status === 400, "other file types are refused"); }
 // Onboarding tracker (staged flow: customer success -> service RM -> app support + ops -> welcome mail)
-{ const ot = JSON.parse(kv.get("ot:opp1abcdefgh") || "null");
+{ const ot = JSON.parse(kv.get("ot:opp1abcdefgh") || "null"); 
   ok(ot && ot.flow === 3 && ["desk", "app", "web"].every(k => ot.teams[k] && ot.teams[k].s === "Not started") && ["cs", "srm", "asup", "ops"].every(k => ot.teams[k] && ot.teams[k].wait) && JSON.parse(kv.get("ot:index")).includes("opp1abcdefgh"), "submitting the form opens desk creation (Ashutosh), app and website now; customer success, service RM, app support and ops wait their turn", JSON.stringify(ot && ot.teams));
   const subj = sent.map(x => x.subject || "");
   ok(["App team", "Website team"].every(n => subj.some(s => s.startsWith("NEW ONBOARDING DETAILS-ARN-123456 | ") && s.includes(n))) && !subj.some(s => /\| Operations/.test(s)), "the app team and the website team get their email at once; operations does not yet", subj.filter(s => /onboarding/i.test(s)).join(" | ").slice(0, 300));
@@ -441,4 +441,43 @@ const perArn = n => ({ ...idArn(n), ["arnCode_" + n]: String(700000 + n), ["plat
   ok(rm && /has passed/.test(rm.html), "once the ETA passes, the team gets a reminder saying so", sent.slice(n0).map(x => x.subject).join(" | ").slice(0, 200));
   kv.delete("ot:remrun"); n0 = sent.length; await act(tokA, { action: "otremind" });
   ok(!sent.slice(n0).some(x => /REMINDER: .*\| App team/.test(x.subject || "")), "after that, not again the same day"); }
+{ // 31 Dec: the form submitted again while the steps are under way: the steps start again from desk creation
+  const core = await import(repo + "/src/core.js");
+  const viaCore = async (method, link, body, ct) => { const r = await core.handle(env, method, link, { "content-type": ct || "application/json" }, body == null ? null : Buffer.from(body)); const b = Buffer.isBuffer(r.body) ? r.body : Buffer.from(r.body || ""); return { status: r.status, text: (r.headers["content-encoding"] === "gzip" ? (await import("node:zlib")).gunzipSync(b) : b).toString("utf8") }; };
+  const cfg0 = kv.get("cfg"); const c1 = JSON.parse(cfg0); c1.onbHold = false; kv.set("cfg", JSON.stringify(c1));
+  const ID = "opp1abcdefgh", rec = () => JSON.parse(kv.get("ot:" + ID) || "null"), age = () => { const o = JSON.parse(kv.get("onb:" + ID)); o.at = new Date(Date.now() - 36e5).toISOString(); kv.set("onb:" + ID, JSON.stringify(o)); };
+  kv.delete("onb:" + ID); kv.delete("ot:" + ID); kv.delete("ot:index"); kv.delete("onbd:" + ID);
+  let rr = await viaCore("POST", url, JSON.stringify({ data: full }));
+  ok(rr.status === 200 && rec() && rec().teams.desk.s === "Not started", "a first submission through the panel's route starts with desk creation", rr.text.slice(0, 160));
+  await act(tokA, { action: "otupd", id: ID, team: "desk", s: "Desk created - partner registered", ipl: "sample.wylth.com", puid: "Arn123456" });
+  await act(tokA, { action: "otupd", id: ID, team: "cs", s: "Second verification done - credentials confirmed" });
+  await act(tokA, { action: "otupd", id: ID, team: "srm", s: "Hand-over done", wag: "Sample Partner_123456 - Wylth_PR" });
+  await act(tokA, { action: "otupd", id: ID, team: "asup", s: "Done" });
+  ok(!rec().teams.ops.wait, "(walked to operations: ops is open)");
+  const before = kv.get("ot:" + ID);
+  rr = await viaCore("POST", url.replace(/\.[\w-]+$/, ".forged"), JSON.stringify({ data: full }));
+  ok(rr.status !== 200 && kv.get("ot:" + ID) === before, "a submission on a wrong link changes nothing", rr.status + "");
+  rr = await viaCore("POST", url, JSON.stringify({ draft: 1, data: { entityName: "Sample Advisors Pvt Ltd" } }));
+  ok(kv.get("ot:" + ID) === before, "saving a draft changes nothing");
+  age(); let n0 = sent.length;
+  rr = await viaCore("POST", url, JSON.stringify({ data: full }));
+  const o = rec(), sj = sent.slice(n0).map(x => x.subject || "");
+  ok(rr.status === 200 && o.teams.desk.s === "Not started" && /sample\.wylth\.com/.test((o.welcome || {}).ipl || "") && ["cs", "srm", "asup", "ops"].every(k => o.teams[k].wait) && o.stage === "With desk creation", "submitted again: desk creation starts again (portal link kept), customer success, service RM, app support and operations wait", JSON.stringify(o.teams).slice(0, 300));
+  ok(sj.some(s => /^NEW ONBOARDING DETAILS-ARN-123456 \(updated\)$/.test(s)) && !sj.some(s => /\| (Operations|Customer success|App support|Service RM)/.test(s)), "only Ashutosh (the form mail) and the app / website teams hear about it; no mail to Amala or the others", sj.join(" | "));
+  ok(/start again from desk creation/.test(JSON.stringify(o.log.slice(0, 3))), "the tracker history says the steps started again");
+  n0 = sent.length; await act(tokA, { action: "otupd", id: ID, team: "desk", s: "Desk created - partner registered", ipl: "sample.wylth.com", puid: "Arn123456" });
+  ok(sent.slice(n0).some(x => /\| Customer success$/.test(x.subject || "")) && !sent.slice(n0).some(x => /\| (Operations|App support)/.test(x.subject || "")), "Ashutosh marks the desk created: customer success gets its mail, nobody further down", sent.slice(n0).map(x => x.subject).join(" | "));
+  await act(tokA, { action: "otupd", id: ID, team: "cs", s: "Second verification done - credentials confirmed" });
+  await act(tokA, { action: "otupd", id: ID, team: "srm", s: "Hand-over done", wag: "Sample Partner_123456 - Wylth_PR" });
+  await act(tokA, { action: "otupd", id: ID, team: "asup", s: "Done" });
+  await act(tokA, { action: "otupd", id: ID, team: "ops", s: "QC done" });
+  const done = kv.get("ot:" + ID); age(); n0 = sent.length;
+  rr = await viaCore("POST", url, JSON.stringify({ data: full }));
+  ok(rr.status === 200 && !rec().teams.ops.wait && rec().teams.desk.s !== "Not started", "once operations has finished, a later update does not restart the steps", JSON.stringify(rec().teams.ops));
+  // team status page: "Your name" offers the team's people
+  const link = (rec().links || {}).desk || null;
+  const pg = await viaCore("GET", "https://p/otu/" + ID + ".desk.x", null);
+  const { OT_PAGE_JS } = await import(repo + "/src/otassist.js");
+  ok(OT_PAGE_JS.includes("Ashutosh Jadhav") && OT_PAGE_JS.includes("Someone else"), "the status page script offers the team's people, with 'Someone else' to type a name");
+  kv.set("cfg", cfg0); }
 console.log(pass + " passed, " + fail + " failed"); process.exit(fail ? 1 : 0);
