@@ -20,6 +20,7 @@ import { mapGuardRoute, guardAction } from "./mapguard.js";
 import { loadPanel } from "./leadviews.js";
 import { callPerfRoute } from "./callperf.js";
 import { payLinkRoute } from "./paylink.js";
+import { quoteNoteRoute, saveQuoteNote } from "./quotenote.js";
 
 export function blobStore(container) {
   const name = k => encodeURIComponent(k);
@@ -132,6 +133,15 @@ export async function handle(env, method, url, headers, bodyBuf) {
     const panelFetch = (path, opts) => worker.fetch(new Request(u.origin + path, opts), env, { waitUntil() {}, passThroughOnException() {} });
     return zip(headers, await payLinkRoute(env, u, method, headers, bodyBuf, panelFetch));
   }
+  if (u.pathname === "/quotenote.js" || u.pathname === "/api/quotenote") { // quotation comments for the client, latest-5 revisions, windows keep their place
+    const panelFetch = (path, opts) => worker.fetch(new Request(u.origin + path, opts), env, { waitUntil() {}, passThroughOnException() {} });
+    const qn = await quoteNoteRoute(env, u, method, headers, bodyBuf, panelFetch); if (qn) return zip(headers, qn);
+  }
+  // quotation comments: kept per lead and revision once the quotation is made (they go into the quotation email)
+  let qnote = null;
+  if (method === "POST" && u.pathname === "/api/action" && bodyBuf && bodyBuf.length && /"action"\s*:\s*"quote"/.test(bodyBuf.toString("utf8"))) {
+    try { const a = JSON.parse(bodyBuf.toString("utf8")); if (a.action === "quote" && a.meta && typeof a.meta.cnote === "string") qnote = { id: a.id, t: a.meta.cnote }; } catch { /* not JSON */ }
+  }
   // city / bulk mapping: leave out free clients worked in the last 2 months, or marked Not interested by the same RM
   let skipped = null;
   if (method === "POST" && u.pathname === "/api/action" && bodyBuf && bodyBuf.length && /"action"\s*:\s*"(assignmany|citybatch)"/.test(bodyBuf.toString("utf8"))) {
@@ -150,11 +160,12 @@ export async function handle(env, method, url, headers, bodyBuf) {
   if (skipped) { const h = new Headers(headers); h.delete("content-length"); init.headers = h; }
   const r = await worker.fetch(new Request(url, init), env, { waitUntil() {}, passThroughOnException() {} });
   let body = Buffer.from(await r.arrayBuffer());
+  if (qnote && r.ok) { try { const j = JSON.parse(body.toString("utf8")); if (j && j.quote && j.quote.rev) await saveQuoteNote(env, qnote.id, j.quote.rev, qnote.t, j.quote.by); } catch (e) { console.error("quotenote", e && e.message); } }
   if (skipped && r.ok) { try { const j = JSON.parse(body.toString("utf8")); j.skipped = skipped; body = Buffer.from(JSON.stringify(j)); } catch { /* not JSON */ } }
   const out = {}; r.headers.forEach((v, k) => { out[k] = v; });
   // the Sales Panel page also gets the phone app tags, and loads the Lead conversion and New assigned scripts (before the panel's own scripts)
   if (method === "GET" && u.pathname === "/" && r.status === 200 && /text\/html/.test(out["content-type"] || "")) {
-    body = Buffer.from(body.toString("utf8").replace(/^(\s*<!doctype[^>]*>)?/i, m => m + MOBILE_HEAD + '<script src="/conversion.js"></script><script src="/leadviews.js"></script><script src="/clientbase.js"></script><script src="/contactfix.js"></script><script src="/linkgroup.js"></script><script src="/freshleads.js"></script><script src="/leadstatus.js"></script><script src="/mapguard.js"></script><script src="/callperf.js"></script><script src="/paylink.js"></script>'));
+    body = Buffer.from(body.toString("utf8").replace(/^(\s*<!doctype[^>]*>)?/i, m => m + MOBILE_HEAD + '<script src="/conversion.js"></script><script src="/leadviews.js"></script><script src="/clientbase.js"></script><script src="/contactfix.js"></script><script src="/linkgroup.js"></script><script src="/freshleads.js"></script><script src="/leadstatus.js"></script><script src="/mapguard.js"></script><script src="/callperf.js"></script><script src="/paylink.js"></script><script src="/quotenote.js"></script>'));
     delete out["content-length"];
   }
   return zip(headers, { status: r.status, headers: out, body });
