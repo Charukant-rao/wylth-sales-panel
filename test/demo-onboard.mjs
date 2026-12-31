@@ -117,6 +117,20 @@ ok(g.status === 400 && /Date of birth/.test((await g.json()).error), "an individ
   ok(gg.status === 400 && /same PAN/.test(jj.error || ""), "ARN 2 cannot have the same PAN as ARN 1", jj.error || gg.status + "");
   gg = await post({ data: Object.assign({}, full, idArn(2), { nEnt: "2", arnCode_2: "ARN-654321", plats_2: "None", kfinUser_2: "k2", kfinPass_2: "k2-secret", kfinOk_2: full.kfinOk, camsEmail_2: "cams2@client.test", camsOk_2: full.camsOk, fnHas_2: "Yes" }) }); jj = await gg.json();
   ok(gg.status === 400 && /Fundsnet username \(ARN 2\)/.test(jj.error || ""), "ARN 2 has its own Fundsnet question and login", jj.error || gg.status + "");
+  { const huf = Object.assign({}, full, idArn(2), { nEnt: "2", arnCode_2: "ARN-654321", plats_2: "None", kfinUser_2: "k2", kfinPass_2: "k2-secret", kfinOk_2: full.kfinOk, camsEmail_2: "cams2@client.test", camsOk_2: full.camsOk, partnerCat_2: "HUF (Hindu Undivided Family)", entityName_2: "Rakesh Kumar HUF", arnName_2: "Rakesh Kumar HUF", pan_2: "ABCHB1002K", dob_2: "", doi_2: "2005-04-01" });
+    html = await (await worker.fetch(new Request(url), env, { waitUntil() {} })).text();
+    ok(/HUF \(Hindu Undivided Family\)/.test(html) && /Karta name/.test(html), "the partner category list has HUF, with a Karta name field");
+    gg = await post({ data: Object.assign({}, huf, { pan_2: "ABCPB1002K" }) }); jj = await gg.json();
+    ok(gg.status === 400 && /Karta name \(ARN 2\)/.test(jj.error || ""), "an HUF asks for the Karta's name and PAN", jj.error || gg.status + "");
+    gg = await post({ data: Object.assign({}, huf, { kartaName_2: "Rakesh Kumar", kartaPan_2: "ABCPR1234K", pan_2: "ABCPB1002K" }) }); jj = await gg.json();
+    ok(gg.status === 400 && /4th letter should be H/.test(jj.error || ""), "an HUF with a personal (P) PAN is refused", jj.error || gg.status + "");
+    gg = await post({ data: Object.assign({}, huf, { kartaName_2: "Rakesh Kumar", kartaPan_2: "ABCHR1234K" }) }); jj = await gg.json();
+    ok(gg.status === 400 && /Karta.s personal PAN/.test(jj.error || ""), "the Karta PAN must be a personal (P) PAN", jj.error || gg.status + "");
+    gg = await post({ data: Object.assign({}, huf, { kartaName_2: "Rakesh Kumar", kartaPan_2: "ABCPR1234K" }) }); jj = await gg.json();
+    const dh = gg.status === 200 && JSON.parse(kv.get("onb:opp1abcdefgh")).data;
+    ok(dh && dh.partnerCat_2 === "HUF (Hindu Undivided Family)" && dh.pan_2 === "ABCHB1002K" && dh.kartaName_2 === "Rakesh Kumar" && !dh.dob_2, "an HUF second ARN (H PAN, date formed, Karta) goes through", jj.error || gg.status + "");
+    if (dh && process.env.XLSX_HUF) { const m = sent.filter(x => /NEW ONBOARDING DETAILS/.test(x.subject || "") && !/\| /.test(x.subject || "")).pop(); const u = m && (m.attachments || [])[0]; if (u) { const r2 = await worker.fetch(new Request(u), env, { waitUntil() {} }); (await import("node:fs")).writeFileSync(process.env.XLSX_HUF, Buffer.from(await r2.arrayBuffer())); } }
+    kv.delete("onb:opp1abcdefgh"); kv.delete("ot:opp1abcdefgh"); kv.delete("ot:index"); }
   gg = await post({ data: Object.assign({}, full, { kfinUser: "", kfinOk: "", camsEmail: "", camsOk: "", fnHas: "No", fnUser: "", fnPass: "", fnQ1: "" }) }); jj = await gg.json();
   ok(gg.status === 400 && /KFintech/.test(jj.error || "") && /CAMS/.test(jj.error || "") && !/Fundsnet/.test(jj.error || ""), "KFintech and CAMS stay compulsory (with verify); only Fundsnet can be answered No", jj.error || gg.status + "");
   gg = await post({ data: Object.assign({}, full, { fnHas: "No", fnUser: "", fnPass: "", fnQ1: "" }) }); jj = await gg.json();
