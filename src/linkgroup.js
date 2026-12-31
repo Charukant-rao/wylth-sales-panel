@@ -376,11 +376,24 @@ function clientMain() {
   const stg = l => { try { if (typeof stageName === "function") return stageName(l.st) || l.status || ""; } catch (e) { /* ignore */ } return l.status || ""; }; // eslint-disable-line no-undef
   const showPh = p => { const d = ph10(p); return d ? "+91 " + d.slice(0, 5) + " " + d.slice(5) : p; };
 
-  // the panel's lists (worker.js mine()) ask this: fold an OPEN linked lead under its main client, when the viewer
-  // can see the main client and is not searching. Sold leads always stay, so no sales or incentive figure moves.
+  // the panel's lists (worker.js mine()) ask this, so every list and count follows it. A linked lead is folded under its
+  // main client when the viewer can see the main client and is not searching:
+  // - an OPEN linked lead;
+  // - a SOLD linked lead whose main client is sold too (Arpit, 31 Dec: the client took one subscription with an extra
+  //   ARN, so the Sold list, client counts and incentives count one client: the main one). Only when the linked lead has
+  //   no money of its own recorded (no payment, no upfront): its money would otherwise drop out of revenue, so such a
+  //   lead stays in the lists until its payment is recorded on the main client.
+  const ownMoney = l => { const p = l.prec; return !!(p && (Number(p.paid) > 0 || (p.hist || []).some(h => Number(h && h.a) > 0))) || Number(l.sold && l.sold.upfront) > 0; };
   window.LG_HIDE = function (l) {
     const m = l && window.LG_HIDE.ix && window.LG_HIDE.ix.has(l.id) && ST.of[l.id];
-    return !!m && l.gs === "open" && !l.sold && !query() && L().some(x => x.id === m);
+    if (!m || query()) return false;
+    const ml = L().find(x => x.id === m);
+    if (!ml) return false;
+    if (l.gs === "open" && !l.sold) return true;
+    return !!(l.sold && ml.sold && !ownMoney(l));
+  };
+  window.LG_FOLDED = function (mainId) { // sold ARNs folded under this main client, for the "+ linked ARN" note in lists
+    return (ST.groups[mainId] && ST.groups[mainId].m || []).map(lead).filter(x => x && x.sold && window.LG_HIDE(x));
   };
   window.LG_MAIN = id => ST.of[id] || "";
   const setOn = () => { const ks = Object.keys(ST.of); window.LG_HIDE.on = ks.length > 0; window.LG_HIDE.ix = new Set(ks); };
@@ -457,7 +470,21 @@ function clientMain() {
     if (!sel || sel.querySelector('option[value="lgdemerge"]') || !(ST.of[id] || (ST.groups[id] && ST.groups[id].m.length) || combinedEarlier(id).length)) return;
     const o = document.createElement("option"); o.value = "lgdemerge"; o.textContent = "Demerge\u2026"; sel.append(o);
   }
+  // lists: a main client with sold ARNs folded under it says so next to its name ("+ 1 linked ARN: POOJA GUPTA · 264830")
+  function tagFolded() {
+    if (!window.LG_HIDE.on) return;
+    document.querySelectorAll("button.linkbtn[data-lead]").forEach(b => {
+      const f = window.LG_FOLDED(b.dataset.lead), cell = b.parentElement;
+      let tag = cell.querySelector(":scope > .lg-fold");
+      const t = f.length ? "+ " + f.length + " linked ARN" + (f.length > 1 ? "s" : "") + ": " + f.map(x => x.name + (arnNo(x.arn) ? " \u00B7 " + arnNo(x.arn) : "")).join(", ") : "";
+      if (!t) { if (tag) tag.remove(); return; }
+      if (tag && tag.textContent === t) return;
+      if (!tag) { tag = document.createElement("div"); tag.className = "lg-fold sub"; tag.style.cssText = "font-size:11px;color:#0f766e"; b.insertAdjacentElement("afterend", tag); }
+      tag.textContent = t;
+    });
+  }
   function decorate() {
+    try { tagFolded(); } catch (e) { /* lists still work without the note */ }
     const lp = document.getElementById("leadpage"); if (!lp) return;
     const id = curLead(); if (!id) return;
     const main = ST.of[id];
