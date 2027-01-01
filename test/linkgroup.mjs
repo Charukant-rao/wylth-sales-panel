@@ -147,16 +147,19 @@ const listeners = {};
 const doc = { readyState: "complete", addEventListener: (t, f) => (listeners[t] || (listeners[t] = [])).push(f), getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], createElement: () => ({ append() {}, set textContent(v) {} }), head: { append() {} }, body: {} };
 const ctx = { document: doc, Headers, setTimeout, console, Promise, JSON, Date, Map, Set, Object, String, Number, Array, Math, RegExp, Error, requestAnimationFrame: f => f(),
   MutationObserver: class { observe() {} }, S: { q: "", leadPage: "" },
-  leads: [{ id: "ravi", gs: "open", name: "Ravi Mehta" }, { id: "asha", gs: "open", name: "Asha Mehta" }, { id: "soldOne", gs: "won", sold: { date: "2026-11-01" }, name: "Sold ARN" }, { id: "orphan", gs: "open", name: "Main not visible" }] };
+  leads: [{ id: "ravi", gs: "open", name: "Ravi Mehta" }, { id: "asha", gs: "open", name: "Asha Mehta" }, { id: "soldOne", gs: "won", sold: { date: "2026-11-01" }, name: "Sold ARN" }, { id: "orphan", gs: "open", name: "Main not visible" }, { id: "anup", gs: "won", sold: { date: "2026-09-01", upfront: 25370 }, prec: { paid: 25370, hist: [{ d: "2026-09-01", a: 25370 }] }, name: "Anup Kumar Gupta", arn: "ARN-59771" }, { id: "pooja", gs: "won", sold: { date: "2026-10-15", upfront: 0 }, prec: null, name: "POOJA GUPTA", arn: "Anup Kumar Gupta \u00B7 ARN-264830" }, { id: "paid2", gs: "won", sold: { date: "2026-10-15", upfront: 11800 }, name: "Paid separately" }] };
 ctx.window = ctx;
-ctx.fetch = async () => ({ ok: true, json: async () => ({ of: { asha: "ravi", soldOne: "ravi", orphan: "notmine" }, groups: { ravi: { m: ["asha", "soldOne"] }, notmine: { m: ["orphan"] } } }) });
+ctx.fetch = async () => ({ ok: true, json: async () => ({ of: { asha: "ravi", soldOne: "ravi", orphan: "notmine", pooja: "anup", paid2: "anup" }, groups: { ravi: { m: ["asha", "soldOne"] }, notmine: { m: ["orphan"] }, anup: { m: ["pooja", "paid2"] } } }) });
 vm.createContext(ctx); new vm.Script(CLIENT_JS).runInContext(ctx);
 await ctx.window.fetch("/api/state", { headers: { "X-Panel-Session": "tok" } }); await new Promise(res => setTimeout(res, 20));
 const H = ctx.window.LG_HIDE, byId = id => ctx.leads.find(l => l.id === id);
 ok(H.on === true, "folding switched on once groups load");
 ok(H(byId("asha")) && !H(byId("ravi")), "Asha is folded under Ravi; Ravi stays in the lists");
-ok(!H(byId("soldOne")), "a sold linked ARN always stays (sales and incentives unchanged)");
+ok(!H(byId("soldOne")), "a sold linked ARN whose main client is not sold stays (it is the sale)");
+ok(H(byId("pooja")) && !H(byId("anup")), "a sold linked ARN with no money of its own folds under its sold main client: one client in the Sold list and counts (Anup Kumar Gupta + Pooja Gupta)");
+ok(!H(byId("paid2")), "a sold linked ARN with its own payment stays, so its money is still counted");
+{ const f = ctx.window.LG_FOLDED("anup"); ok(f.length === 1 && f[0].id === "pooja", "the main client's row lists the folded ARN"); }
 ok(!H(byId("orphan")), "a linked lead whose main client the viewer cannot see stays visible");
-ctx.S.q = "asha"; ok(!H(byId("asha")), "searching in the top box still finds a linked ARN");
+ctx.S.q = "asha"; ok(!H(byId("asha")) && !H(byId("pooja")), "searching in the top box still finds a linked ARN");
 
 console.log(pass + " passed, " + fail + " failed"); process.exit(fail ? 1 : 0);
