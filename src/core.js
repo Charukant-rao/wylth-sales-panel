@@ -21,6 +21,7 @@ import { loadPanel } from "./leadviews.js";
 import { callPerfRoute } from "./callperf.js";
 import { payLinkRoute } from "./paylink.js";
 import { quoteNoteRoute, saveQuoteNote } from "./quotenote.js";
+import { prepResubmit, injectPageJs } from "./otassist.js";
 
 export function blobStore(container) {
   const name = k => encodeURIComponent(k);
@@ -155,11 +156,15 @@ export async function handle(env, method, url, headers, bodyBuf) {
       }
     } catch (e) { console.error("mapguard", e && e.message); }
   }
+  // onboarding form submitted again while it is still going through the steps: the steps start again from desk creation
+  let undoResubmit = null;
+  if (method === "POST" && u.pathname.startsWith("/onboard/")) { try { undoResubmit = await prepResubmit(env, u, method, bodyBuf); } catch (e) { console.error("otassist", e && e.message); } }
   const init = { method, headers };
   if (!["GET", "HEAD"].includes(method) && bodyBuf && bodyBuf.length) init.body = bodyBuf;
   if (skipped) { const h = new Headers(headers); h.delete("content-length"); init.headers = h; }
   const r = await worker.fetch(new Request(url, init), env, { waitUntil() {}, passThroughOnException() {} });
   let body = Buffer.from(await r.arrayBuffer());
+  if (undoResubmit && !r.ok) { try { await undoResubmit(); } catch (e) { console.error("otassist undo", e && e.message); } }
   if (qnote && r.ok) { try { const j = JSON.parse(body.toString("utf8")); if (j && j.quote && j.quote.rev) await saveQuoteNote(env, qnote.id, j.quote.rev, qnote.t, j.quote.by); } catch (e) { console.error("quotenote", e && e.message); } }
   if (skipped && r.ok) { try { const j = JSON.parse(body.toString("utf8")); j.skipped = skipped; body = Buffer.from(JSON.stringify(j)); } catch { /* not JSON */ } }
   const out = {}; r.headers.forEach((v, k) => { out[k] = v; });
@@ -168,6 +173,8 @@ export async function handle(env, method, url, headers, bodyBuf) {
     body = Buffer.from(body.toString("utf8").replace(/^(\s*<!doctype[^>]*>)?/i, m => m + MOBILE_HEAD + '<script src="/conversion.js"></script><script src="/leadviews.js"></script><script src="/clientbase.js"></script><script src="/contactfix.js"></script><script src="/linkgroup.js"></script><script src="/freshleads.js"></script><script src="/leadstatus.js"></script><script src="/mapguard.js"></script><script src="/callperf.js"></script><script src="/paylink.js"></script><script src="/quotenote.js"></script>'));
     delete out["content-length"];
   }
+  // team status page: "Your name" offers the team's people
+  if (u.pathname.startsWith("/otu/") && /text\/html/.test(out["content-type"] || "")) { body = Buffer.from(injectPageJs(body.toString("utf8"))); delete out["content-length"]; }
   return zip(headers, { status: r.status, headers: out, body });
 }
 
