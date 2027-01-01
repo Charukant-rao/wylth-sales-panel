@@ -85,6 +85,7 @@ const url = r.body.url || "";
 ok(r.status === 200 && /^https:\/\/p\/onboard\/opp1abcdefgh\.[\w-]+$/.test(url), "the RM gets a signed onboarding link for the lead", url);
 let g = await worker.fetch(new Request(url), env, { waitUntil() {} }), html = await g.text();
 ok(g.status === 200 && /ARN-123456/.test(html) && /Payment details/.test(html) && !/Discount/i.test(html), "the form opens without signing in, pre-filled with the ARN, and has no discount field", g.status + "");
+ok(!/(^|[^\]\w])fieldset:not\(:has\(\[data-f\]\)\)/.test(html) && /\[data-ent\] fieldset:not\(:has\(input,select,textarea\)\)\{display:none\}/.test(html), "only empty boxes inside an extra ARN are hidden: Payment details, You are and Primary ARN stay visible (1 Jan: the payment box was hidden, so New / existing client could not be picked)");
 const fidM = html.match(/WYL-ONB-\d{4}-\d{4}/);
 ok(!!fidM && r.body.fid === fidM[0], "every form has its own Form ID, shown on the form and in the panel", (fidM || [""])[0] + " / " + r.body.fid);
 ok(/"partnerCat"/.test(html) && /"authName"/.test(html) && /"bsePass"/.test(html) && /"nseSecret"/.test(html) && /"mfuUser"/.test(html) && /"fnQ8"/.test(html), "the form carries the V3 fields: category-dependent ones, BSE / NSE / MFU details, RTA and Fundsnet logins");
