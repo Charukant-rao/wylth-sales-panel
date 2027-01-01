@@ -5,24 +5,25 @@
 //    again sent no mail to customer success. Now desk creation goes back to Not started (the portal link, user ID and
 //    WhatsApp group stay filled in: they are kept in rec.welcome) and customer success, service RM, app support and operations go back to Waiting. Only Ashutosh
 //    (the form mail) and the app / website teams (if bought) hear about the update; each next team is mailed when the
-//    step before it is done, as for a new form. Not done once operations has finished (the onboarding is complete).
+//    step before it is done, as for a new form. 1 Jan: also after the onboarding was finished: every submission is a
+//    fresh start (app / website back to Not started, the welcome mail goes again at the end).
 //    Done in core.js before worker.js sees the submission; if worker.js refuses it (bad link, missing fields), the
 //    record is put back exactly as it was.
 // 2. The team status page (/otu/...) asks "Your name": it now offers the team's people in a list, with the name used
 //    last on this device (else the team's usual person) already chosen; "Someone else" lets them type a name.
 export const FLOW_TEAMS = ["cs", "srm", "asup", "ops"];
-const OPS_DONE = /QC done|data updated|onboarding complete|completed/i;
 
 export function restartFlow(rec, now) {
   if (!rec || !rec.teams || rec.flow !== 3 || !rec.teams.desk) return null;
-  const t = rec.teams, ops = t.ops || {};
-  const w = rec.welcome || {}; // welcome holds the portal link / user ID / WhatsApp group: kept as it is
-  if (rec.complete || rec.welcomeAt || w.sent || w.sentAt || (!ops.wait && OPS_DONE.test(String(ops.s || "")))) return null;
-  const moved = FLOW_TEAMS.some(k => t[k] && !t[k].wait) || (t.desk.s && t.desk.s !== "Not started");
+  const t = rec.teams;
+  // Arpit, 1 Jan: every submission is a fresh start, even after the onboarding was finished: nothing counts as done
+  const moved = FLOW_TEAMS.concat(["app", "web"]).some(k => t[k] && !t[k].wait && t[k].s && t[k].s !== "Not started") || (t.desk.s && t.desk.s !== "Not started") || !!(rec.welcome && rec.welcome.sent);
   if (!moved) return null;
   t.desk = { s: "Not started", on: now };
   for (const k of FLOW_TEAMS) if (t[k]) t[k] = { s: "Waiting", wait: true };
-  rec.log = [{ at: now, by: "Panel", team: "", text: "Form submitted again: the steps start again from desk creation (customer success, service RM, app support and operations wait for their turn)" }].concat(rec.log || []);
+  for (const k of ["app", "web"]) if (t[k]) t[k] = { s: "Not started", on: now }; // their own track, started again with the form
+  if (rec.welcome) { delete rec.welcome.sent; delete rec.welcome.to; delete rec.welcome.from; } // the welcome mail goes again at the end
+  rec.log = [{ at: now, by: "Panel", team: "", text: "Form submitted again: a fresh start. Every step is back to Not started / Waiting; Ashutosh (desk creation) goes first, then customer success with the service RMs, app support, operations" }].concat(rec.log || []);
   rec.stage = "With desk creation";
   return rec;
 }
