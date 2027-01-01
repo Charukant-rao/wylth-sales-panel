@@ -174,7 +174,7 @@ export async function handle(env, method, url, headers, bodyBuf) {
     delete out["content-length"];
   }
   // team status page: "Your name" offers the team's people
-  if (u.pathname.startsWith("/otu/") && /text\/html/.test(out["content-type"] || "")) { body = Buffer.from(injectPageJs(body.toString("utf8"))); delete out["content-length"]; }
+  if (u.pathname.startsWith("/otu/") && /text\/html/.test(out["content-type"] || "")) { let otRec = null; try { const id = (u.pathname.match(/^\/otu\/([A-Za-z0-9_-]+)\./) || [])[1]; otRec = id ? JSON.parse((await env.PANEL_KV.get("ot:" + id)) || "null") : null; } catch { otRec = null; } body = Buffer.from(injectPageJs(body.toString("utf8"), otRec)); delete out["content-length"]; }
   return zip(headers, { status: r.status, headers: out, body });
 }
 

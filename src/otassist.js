@@ -74,7 +74,26 @@ function pageMain() {
   var f = by.form; if (f) f.addEventListener("submit", function () { try { if (by.value.trim()) localStorage.setItem("ot_by_" + team, by.value.trim()); } catch (e) { /* private mode */ } });
 }
 export const OT_PAGE_JS = "(" + pageMain.toString() + ")();";
-export function injectPageJs(html) {
+// Service RMs are part of customer success: show one "Customer success and service RM" step, not two rows.
+export function mergeSrmRow(html, rec) {
+  const rows = html.match(/<tr>(?:(?!<\/tr>)[\s\S])*<\/tr>/g) || [];
+  const cell = r => (r.match(/<td[^>]*>[\s\S]*?<\/td>/g) || []);
+  const txt = c => c.replace(/<[^>]+>/g, "").trim();
+  const srm = rows.find(r => { const c = cell(r); return c.length >= 3 && txt(c[0]) === "Service RM"; });
+  const cs = rows.find(r => { const c = cell(r); return c.length >= 3 && txt(c[0]) === "Customer success"; });
+  if (!srm || !cs) return html;
+  const sc = cell(srm), cc = cell(cs), esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const r = rec && rec.srm, fromRec = r ? [["p", "primary"], ["s", "secondary"], ["e", "engagement"]].filter(x => r[x[0]]).map(x => esc(r[x[0]].n || r[x[0]].name || r[x[0]].k) + " (" + x[1] + ")").join(", ") : "";
+  const who = fromRec || sc[1].replace(/^<td[^>]*>|<\/td>$/g, "").trim();
+  let csNew = cs.replace(cc[0], cc[0].replace(/>Customer success</, ">Customer success and service RM<"));
+  if (who && txt(sc[1]) !== "Service RM") csNew = csNew.replace(cc[1], cc[1].replace(/<\/td>$/, "<br><span style=\"color:#6b7280\">Service RMs: " + who + "</span></td>"));
+  return html.replace(cs, csNew).replace(srm, "")
+    .replace("Onboarding tracker · Customer success</header>", "Onboarding tracker · Customer success and service RM</header>")
+    .replace(">Update Customer success</h3>", ">Update Customer success and service RM</h3>")
+    .replace("app support (Abhijit) gets its part and the service RM is assigned.", "app support (Abhijit) gets its part. The welcome call, the WhatsApp group and the hand-over with the service RMs are part of this same step.");
+}
+export function injectPageJs(html, rec) {
+  html = mergeSrmRow(html, rec);
   const tag = "<script>" + OT_PAGE_JS + "</script>";
   const i = html.lastIndexOf("</body>");
   return i >= 0 ? html.slice(0, i) + tag + html.slice(i) : html + tag;

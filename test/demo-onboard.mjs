@@ -445,6 +445,12 @@ const perArn = n => ({ ...idArn(n), ["arnCode_" + n]: String(700000 + n), ["plat
   let rr = await viaCore("POST", url, JSON.stringify({ data: full }));
   ok(rr.status === 200 && rec() && rec().teams.desk.s === "Not started", "a first submission through the panel's route starts with desk creation", rr.text.slice(0, 160));
   await act(tokA, { action: "otupd", id: ID, team: "desk", s: "Desk created - partner registered", ipl: "sample.wylth.com", puid: "Arn123456" });
+  { const csMail = sent.filter(x => /\| Customer success/.test(x.subject || "")).pop(), csLink = csMail.html.match(/https:\/\/[^"]+\/otu\/[^"]+\.cs\.[^"]+/)[0].replace(/&amp;/g, "&");
+    const p = (await viaCore("GET", csLink, null)).text; (await import("fs")).writeFileSync("/tmp/otcs.html", p);
+    const rowsOf = h => (h.match(/<tr>(?:(?!<\/tr>)[\s\S])*<\/tr>/g) || []).map(r => r.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|"));
+    const rs = rowsOf(p);
+    ok(/>Update Customer success and service RM</.test(p) && !/service RM is assigned/.test(p), "the customer success update box is titled for customer success and service RM");
+    ok(!rs.some(r => /^\|Service RM\|/.test(r)) && rs.some(r => /^\|Customer success and service RM\|/.test(r) && /\(primary\).*\(secondary\).*\(engagement\)/.test(r)), "the status page shows one 'Customer success and service RM' step, no separate Service RM row, with the service RMs named in it", rs.filter(r => /Customer|Service/.test(r)).join(" // ").slice(0, 400)); }
   await act(tokA, { action: "otupd", id: ID, team: "cs", s: "Second verification done - credentials confirmed" });
   await act(tokA, { action: "otupd", id: ID, team: "srm", s: "Hand-over done", wag: "Sample Partner_123456 - Wylth_PR" });
   await act(tokA, { action: "otupd", id: ID, team: "asup", s: "Done" });
