@@ -275,17 +275,13 @@ ok(!/bse-secret/.test(html) && /Leave blank to keep it/.test(html), "opening the
   let n2 = sent.length;
   pg = await (await go(deskLink, "by=Ashutosh&s=Desk+created+-+partner+registered&note=Desk+ready&ipl=samplepartner.wylth.com&puid=Arn123456")).text();
   ot2 = JSON.parse(kv.get("ot:opp1abcdefgh"));
-  const csM = sent.slice(n2).find(x => /\| Customer success$/.test(x.subject || ""));
-  ok(!ot2.teams.cs.wait && ot2.teams.srm.wait && ot2.teams.asup.wait && ot2.teams.ops.wait && ot2.stage === "With customer success" && ot2.welcome.ipl === "https://samplepartner.wylth.com", "desk created: only customer success opens next", ot2.stage);
+  const csM = sent.slice(n2).find(x => /\| Customer success$/.test(x.subject || "")), srmMail = sent.slice(n2).find(x => /\| Service RM$/.test(x.subject || ""));
+  ok(!ot2.teams.cs.wait && !ot2.teams.srm.wait && ot2.teams.asup.wait && ot2.teams.ops.wait && ot2.stage === "With customer success" && ot2.welcome.ipl === "https://samplepartner.wylth.com" && !sent.slice(n2).some(x => /\| (App support|Operations)$/.test(x.subject || "")), "desk created: customer success and the service RMs (one team) get their mails together; Abhijit and Amala wait", ot2.stage);
+  ok(ot2.srm && ot2.srm.p.k === "Deepali" && ot2.srm.s.k === "Dipa" && ot2.srm.e.k === "Ankita", "the service RMs are picked when the desk is created (primary, fixed-pair secondary, engagement)", JSON.stringify(ot2.srm && [ot2.srm.p.k, ot2.srm.s.k, ot2.srm.e && ot2.srm.e.k]));
   ok(csM && upserts.some(x => /^customer\.success@/i.test(x.email)) && csM.attachments && csM.attachments.length === 1 && /second verification/i.test(csM.html) && /RTA forwarding/.test(csM.html) && /Your step now/.test(csM.html) && /\/otu\/opp1abcdefgh\.cs\./.test(csM.html) && (csM.emailCc || []).includes("rm1@wylth.com"), "customer success gets the Excel and its update link for the second verification, sales RM in copy");
-  const csLink = linkOf(csM, "cs"); n2 = sent.length;
-  await go(csLink, "by=Chitra&s=Second+verification+done+-+credentials+confirmed&note=All+logins+checked");
-  ot2 = JSON.parse(kv.get("ot:opp1abcdefgh"));
-  const srmMail = sent.slice(n2).find(x => /\| Service RM$/.test(x.subject || "")), asM0 = sent.slice(n2).find(x => /\| App support$/.test(x.subject || ""));
-  ok(ot2.teams.asup.wait && !ot2.teams.srm.wait && ot2.teams.ops.wait && !asM0 && ot2.srm && ot2.srm.p.k === "Deepali" && ot2.srm.s.k === "Dipa" && ot2.srm.e.k === "Ankita" && ot2.stage === "With service RM", "credentials confirmed: the service RMs (engagement team) are picked and mailed; app support (Abhijit) still waits, no mail to him yet; operations waits", JSON.stringify(ot2.srm && [ot2.srm.p.k, ot2.srm.s.k, ot2.srm.e && ot2.srm.e.k, ot2.stage]));
   ok(srmMail && upserts.some(x => x.email === "deepali@wylth.com") && (srmMail.emailCc || []).includes("dipa@wylth.com") && (srmMail.emailCc || []).includes("ankitas@wylth.com") && (srmMail.emailCc || []).includes("rm1@wylth.com") && srmMail.attachments && srmMail.attachments.length === 1 && /Row for the SRM Master File/.test(srmMail.html) && /\/otu\/opp1abcdefgh\.srm\./.test(srmMail.html) && /Sample Partner_123456 - Wylth_PR/.test(srmMail.html), "the primary service RM gets the details, the Excel, the SRM Master File row and an update link; secondary, engagement RM and sales RM in copy", JSON.stringify(srmMail && srmMail.emailCc));
   r = await act(tokA, { action: "otupd", id: "opp1abcdefgh", team: "asup", s: "Done" });
-  ok(r.status === 400 && /service RM/.test(r.body.error || ""), "app support cannot be updated before the service RM hand-over", JSON.stringify(r.body));
+  ok(r.status === 400 && /customer success/.test(r.body.error || ""), "app support cannot be updated before customer success confirms", JSON.stringify(r.body));
   r = await act(tokA, { action: "otupd", id: "opp1abcdefgh", team: "srm", s: "Hand-over done", wag: " " });
   ok(r.status === 400 && /WhatsApp group/.test(r.body.error || ""), "the hand-over can't be marked done without the WhatsApp group name", JSON.stringify(r.body));
   const srmLink = linkOf(srmMail, "srm");
@@ -293,9 +289,13 @@ ok(!/bse-secret/.test(html) && /Leave blank to keep it/.test(html), "opening the
   ok(/WhatsApp group name/.test(pg) && /Sample Partner_123456 - Wylth_PR/.test(pg), "the service RM's page pre-fills the WhatsApp group name");
   n2 = sent.length; await go(srmLink, "by=Deepali&s=Hand-over+done&wag=Sample+Partner_123456+-+Wylth_PR&note=Welcome+call+and+group+done");
   ot2 = JSON.parse(kv.get("ot:opp1abcdefgh"));
+  ok(ot2.teams.srm.s === "Hand-over done" && ot2.teams.asup.wait && !sent.slice(n2).some(x => /\| (App support|Operations)$/.test(x.subject || "")), "the service RM hand-over alone does not open Abhijit's step (customer success has not confirmed yet)", ot2.stage);
+  const csLink = linkOf(csM, "cs"); n2 = sent.length;
+  await go(csLink, "by=Chitra&s=Second+verification+done+-+credentials+confirmed&note=All+logins+checked");
+  ot2 = JSON.parse(kv.get("ot:opp1abcdefgh"));
   const asM = sent.slice(n2).find(x => /\| App support$/.test(x.subject || ""));
-  ok(ot2.teams.srm.s === "Hand-over done" && !ot2.teams.asup.wait && ot2.teams.ops.wait && ot2.stage === "With app support", "the service RM hand-over opens app support (Abhijit), not operations", ot2.stage);
-  ok(asM && upserts.some(x => /^application\.support@/i.test(x.email)) && (asM.emailCc || []).includes("abhijit@wylth.com") && /ARN to email mapping/.test(asM.html) && /service RM/.test(asM.html) && asM.attachments && asM.attachments.length === 1, "only now app support gets its mail (application.support@, Abhijit in copy, the Excel)");
+  ok(!ot2.teams.asup.wait && ot2.teams.ops.wait && ot2.stage === "With app support" && !sent.slice(n2).some(x => /\| (Operations|Service RM)$/.test(x.subject || "")), "credentials confirmed: Abhijit (app support) gets his mail next; Amala still waits", ot2.stage);
+  ok(asM && upserts.some(x => /^application\.support@/i.test(x.email)) && (asM.emailCc || []).includes("abhijit@wylth.com") && /ARN to email mapping/.test(asM.html) && asM.attachments && asM.attachments.length === 1, "app support mail: application.support@, Abhijit in copy, the Excel");
   n2 = sent.length; r = await act(tokA, { action: "otupd", id: "opp1abcdefgh", team: "asup", s: "Done", note: "Mapping checked" });
   ot2 = JSON.parse(kv.get("ot:opp1abcdefgh"));
   const opsM = sent.slice(n2).find(x => /\| Operations$/.test(x.subject || ""));
@@ -466,7 +466,7 @@ const perArn = n => ({ ...idArn(n), ["arnCode_" + n]: String(700000 + n), ["plat
   const o = rec(), sj = sent.slice(n0).map(x => x.subject || "");
   ok(rr.status === 200 && o.teams.desk.s === "Not started" && /sample\.wylth\.com/.test((o.welcome || {}).ipl || "") && ["cs", "srm", "asup", "ops"].every(k => o.teams[k].wait) && o.stage === "With desk creation", "submitted again: desk creation starts again (portal link kept), customer success, service RM, app support and operations wait", JSON.stringify(o.teams).slice(0, 300));
   ok(sj.some(s => /^NEW ONBOARDING DETAILS-ARN-123456 \(updated\)$/.test(s)) && !sj.some(s => /\| (Operations|Customer success|App support|Service RM)/.test(s)), "only Ashutosh (the form mail) and the app / website teams hear about it; no mail to Amala or the others", sj.join(" | "));
-  ok(/start again from desk creation/.test(JSON.stringify(o.log.slice(0, 3))), "the tracker history says the steps started again");
+  ok(/fresh start/.test(JSON.stringify(o.log.slice(0, 3))), "the tracker history says the steps started again");
   n0 = sent.length; await act(tokA, { action: "otupd", id: ID, team: "desk", s: "Desk created - partner registered", ipl: "sample.wylth.com", puid: "Arn123456" });
   ok(sent.slice(n0).some(x => /\| Customer success$/.test(x.subject || "")) && !sent.slice(n0).some(x => /\| (Operations|App support)/.test(x.subject || "")), "Ashutosh marks the desk created: customer success gets its mail, nobody further down", sent.slice(n0).map(x => x.subject).join(" | "));
   await act(tokA, { action: "otupd", id: ID, team: "cs", s: "Second verification done - credentials confirmed" });
@@ -475,7 +475,7 @@ const perArn = n => ({ ...idArn(n), ["arnCode_" + n]: String(700000 + n), ["plat
   await act(tokA, { action: "otupd", id: ID, team: "ops", s: "QC done" });
   const done = kv.get("ot:" + ID); age(); n0 = sent.length;
   rr = await viaCore("POST", url, JSON.stringify({ data: full }));
-  ok(rr.status === 200 && !rec().teams.ops.wait && rec().teams.desk.s !== "Not started", "once operations has finished, a later update does not restart the steps", JSON.stringify(rec().teams.ops));
+  ok(rr.status === 200 && rec().teams.ops.wait && rec().teams.desk.s === "Not started" && rec().teams.app.s === "Not started" && rec().teams.web.s === "Not started" && !rec().welcome.sent && /sample\.wylth\.com/.test(rec().welcome.ipl || "") && rec().srm && rec().srm.p, "even after the onboarding was finished, submitting again is a fresh start: every step back to the beginning, welcome mail to go again; portal link and service RMs kept", JSON.stringify(rec().teams).slice(0, 300));
   // team status page: "Your name" offers the team's people
   const link = (rec().links || {}).desk || null;
   const pg = await viaCore("GET", "https://p/otu/" + ID + ".desk.x", null);
